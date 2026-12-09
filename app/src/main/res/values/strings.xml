@@ -21,6 +21,8 @@
     <string name="btn_stop">停止</string>
 
     <string name="pair_arrow_dir">%1$s → %2$s</string>
+    <string name="direction_auto">自动 → %1$s</string>
+    <string name="switch_auto">边打边译</string>
     <string name="translating_now">正在识别…</string>
     <string name="live_dot">●</string>
 

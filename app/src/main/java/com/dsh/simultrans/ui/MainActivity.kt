@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.dsh.simultrans.R
@@ -30,6 +31,7 @@ import com.dsh.simultrans.speech.RecognitionErrors
 import com.dsh.simultrans.speech.RecognitionPolicy
 import com.dsh.simultrans.speech.RecognizerController
 import com.dsh.simultrans.speech.TtsSpeaker
+import com.dsh.simultrans.translate.AutoTranslateGate
 import com.dsh.simultrans.translate.Translator
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
@@ -55,6 +57,13 @@ class MainActivity : AppCompatActivity() {
     private var dictating = false
     private var dictationOrder: List<Lang> = emptyList()
     private var dictationIndex = 0
+
+    /** 上一次已经翻译过的原文，避免同一段文字重复请求 */
+    private var lastTranslatedSource = ""
+    private var lastErrorToastAt = 0L
+    private var lastErrorToastMsg = ""
+
+    private val autoTranslateRunnable = Runnable { translateText(autoTriggered = true) }
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -280,9 +289,12 @@ class MainActivity : AppCompatActivity() {
     private fun setupTextPanel() {
         binding.translateBtn.setOnClickListener { translateText() }
         binding.clearBtn.setOnClickListener {
+            translateJob?.cancel()
+            lastTranslatedSource = ""
             binding.inputText.setText("")
             binding.resultCard.visibility = View.GONE
             binding.resultText.text = ""
+            binding.resultDirection.setText(R.string.label_result)
         }
         binding.copyBtn.setOnClickListener {
             val text = binding.resultText.text?.toString().orEmpty()
@@ -301,6 +313,30 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.micTextBtn.setOnClickListener { toggleDictation() }
+
+        // 边打边译（DeepL 手感）：打字停顿一下就自动翻译，不必点按钮
+        binding.switchAuto.isChecked = prefs.autoTranslate
+        binding.switchAuto.setOnCheckedChangeListener { _, checked ->
+            prefs.autoTranslate = checked
+            if (checked) {
+                scheduleAutoTranslate()
+            } else {
+                binding.root.removeCallbacks(autoTranslateRunnable)
+            }
+        }
+        binding.inputText.doAfterTextChanged { editable ->
+            if (!prefs.autoTranslate) return@doAfterTextChanged
+            if (editable?.toString().isNullOrBlank()) {
+                binding.root.removeCallbacks(autoTranslateRunnable)
+                return@doAfterTextChanged
+            }
+            scheduleAutoTranslate()
+        }
+    }
+
+    private fun scheduleAutoTranslate() {
+        binding.root.removeCallbacks(autoTranslateRunnable)
+        binding.root.postDelayed(autoTranslateRunnable, AUTO_TRANSLATE_DELAY_MS)
     }
 
     private fun setupVoicePanel() {
@@ -328,18 +364,30 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------- 文本翻译
 
-    private fun translateText() {
+    /**
+     * @param autoTriggered true 表示由「边打边译」触发：要过防抖/去重闸门，错误提示也去重
+     */
+    private fun translateText(autoTriggered: Boolean = false) {
         val source = binding.inputText.text?.toString()?.trim().orEmpty()
         if (source.isEmpty()) {
-            toast(getString(R.string.msg_enter_text))
+            if (!autoTriggered) toast(getString(R.string.msg_enter_text))
+            return
+        }
+        if (autoTriggered && !AutoTranslateGate.shouldTranslate(
+                enabled = prefs.autoTranslate,
+                text = source,
+                lastTranslated = lastTranslatedSource,
+                hasPending = translateJob?.isActive == true,
+            )
+        ) {
             return
         }
         if (!prefs.isConfigured()) {
-            showConfigureDialog()
+            if (!autoTriggered) showConfigureDialog()
             return
         }
 
-        hideKeyboard()
+        if (!autoTriggered) hideKeyboard()
         translateJob?.cancel()
         tts.stop()
         binding.resultCard.visibility = View.VISIBLE
@@ -349,6 +397,12 @@ class MainActivity : AppCompatActivity() {
         val auto = prefs.autoDetectSource
         val from = prefs.sourceLang
         val to = prefs.targetLang
+        binding.resultDirection.text = if (auto) {
+            getString(R.string.direction_auto, to.label)
+        } else {
+            getString(R.string.pair_arrow_dir, from.label, to.label)
+        }
+
         translateJob = lifecycleScope.launch {
             try {
                 val result = if (auto) {
@@ -361,6 +415,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 binding.resultText.text = result.text
+                lastTranslatedSource = source
+                binding.resultDirection.text =
+                    getString(R.string.pair_arrow_dir, result.fromLabel, result.to.label)
                 history.addEntry(
                     HistoryEntry(
                         id = System.currentTimeMillis(),
@@ -376,7 +433,8 @@ class MainActivity : AppCompatActivity() {
                 throw e
             } catch (e: Exception) {
                 binding.resultText.text = ""
-                toast(e.message ?: getString(R.string.msg_translate_failed))
+                val message = e.message ?: getString(R.string.msg_translate_failed)
+                if (autoTriggered) toastThrottled(message) else toast(message)
             } finally {
                 binding.resultProgress.visibility = View.GONE
             }
@@ -543,6 +601,7 @@ class MainActivity : AppCompatActivity() {
         binding.tgtLang.setText(prefs.targetLang.label, false)
         binding.switchTts.isChecked = prefs.ttsEnabled
         binding.switchLive.isChecked = prefs.livePreview
+        binding.switchAuto.isChecked = prefs.autoTranslate
     }
 
     // ------------------------------------------------------------- 杂项
@@ -583,5 +642,19 @@ class MainActivity : AppCompatActivity() {
     private fun toast(message: String) {
         if (message.isBlank()) return
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    /** 自动翻译失败时不要把同一个错误每隔半秒弹一遍 */
+    private fun toastThrottled(message: String) {
+        if (message.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (message == lastErrorToastMsg && now - lastErrorToastAt < 6000) return
+        lastErrorToastMsg = message
+        lastErrorToastAt = now
+        toast(message)
+    }
+
+    private companion object {
+        const val AUTO_TRANSLATE_DELAY_MS = 700L
     }
 }

@@ -8,11 +8,11 @@
 
 ## 一、三步就能用
 
-1. **装 APK**：下载 [dist/同声译-1.2.apk](dist/同声译-1.2.apk)，传到手机（微信/数据线/网盘都行），点开安装，允许"安装未知来源应用"。
+1. **装 APK**：下载 [dist/同声译-1.3.apk](dist/同声译-1.3.apk)，传到手机（微信/数据线/网盘都行），点开安装，允许"安装未知来源应用"。
 2. **填 API**：打开 app → 右上角 ⚙️ → 「接口提供方」选 **DeepSeek**（地址和模型自动填好）→ 粘贴 API Key → 「测试连接」→ 保存。
 3. **开始用**：
-   - **同传**页：点一下中间那个大圆按钮，然后正常说话（中文或英文都行），说完自动翻译 + 朗读，再点一下停止。
-   - **翻译**页：打字或点麦克风说话 → 「翻译」。
+   - **翻译**页：直接打字，**停顿一下就自动翻译**（不用点按钮）；也可以点麦克风说话，或点「翻译」立即翻。
+   - **同传**页：点一下中间那个大圆按钮，然后正常说话（中文或越南语都行），说完自动翻译 + 朗读，再点一下停止。
 
 ## 二、同声传译怎么用（参考 DeepL 对话翻译）
 
@@ -91,7 +91,9 @@
 ## 五、功能清单
 
 **翻译页**
-- 14 种语言，源语言可选 **自动检测**（让模型判断语种），一键互换
+- **输入即翻译**：打字停顿约 0.7 秒自动翻译（「边打边译」开关，默认开），不用点按钮；点「翻译」可立即触发
+- 源语言默认 **自动检测**（成段文字交给模型判断语种），也可指定具体语言；一键 ⇄ 互换
+- 译文卡片标题会显示实际方向：`自动 → 越南语` → 翻完变成 `中文 → 越南语`
 - 语音输入：点麦克风说话，识别完自动翻译（识别语言自动切换重试）
 - 流式输出，边生成边显示；译文可复制、朗读
 - 自定义提示词（支持 `{from}` / `{to}` 占位符）
@@ -130,7 +132,7 @@
 app/src/main/java/com/dsh/simultrans/
 ├── data/      Lang / Provider / AppPrefs / HistoryStore（含导出）
 ├── net/       Endpoint（地址归一化）· SseParser（SSE 解析）· LlmClient（HTTP 客户端）
-├── translate/ Translator（提示词、结果清洗）· ScriptDetect（书写系统判断）· DirectionPlanner（自动方向）
+├── translate/ Translator（提示词、结果清洗）· ScriptDetect（书写系统判断）· DirectionPlanner（自动方向）· AutoTranslateGate（边打边译触发条件）
 ├── speech/    RecognizerController（识别封装）· RecognitionPolicy（语种可信度/语言惯性）· TtsSpeaker · RecognitionErrors
 ├── interp/    Interpreter（单键同传状态机）
 └── ui/        MainActivity · SettingsActivity · HistoryActivity · TurnAdapter
@@ -157,7 +159,7 @@ app/src/main/java/com/dsh/simultrans/
 ```powershell
 # 需要 JDK 17 + Android SDK（platform 36 + build-tools 35/36），Gradle 用自带 wrapper
 ./gradlew assembleDebug          # 调试包
-./gradlew testDebugUnitTest      # 51 个单元测试
+./gradlew testDebugUnitTest      # 57 个单元测试
 ./gradlew assembleRelease        # 正式包（用 keystore.properties 里的密钥签名）
 ```
 
@@ -172,9 +174,10 @@ app/src/main/java/com/dsh/simultrans/
 | 项目 | 方式 | 结果 |
 |---|---|---|
 | 编译（debug + release） | Gradle / AGP 8.11 | 通过 |
-| 单元测试 51 个 | JUnit4 + coroutines-test | 全通过 |
+| 单元测试 57 个 | JUnit4 + coroutines-test | 全通过 |
 | 语言/方向判断 | DirectionPlannerTest（中↔英、假名、空文本、纯数字、重试） | 通过 |
 | 识别可信度/语言惯性 | RecognitionPolicyTest（12 例：拉丁碎片拒收、置信度、长度门槛、连击切换） | 通过 |
+| 边打边译触发条件 | AutoTranslateGateTest（6 例：开关、最短长度、去重、在途不叠加） | 通过 |
 | 网络层端到端 | 本地假 OpenAI 服务 + 真实 HttpURLConnection | 流式拼接、非流式、401 文案、空响应、Bearer 头 全通过 |
 | 资源与布局 | AAPT2 链接 + ViewBinding 编译期校验（每个 id 必须存在） | 通过 |
 | Lint | `gradle lintDebug` | 0 error，仅 1 条无害提示（`allowBackup` 已弃用属性） |
@@ -187,18 +190,18 @@ app/src/main/java/com/dsh/simultrans/
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `dist/同声译-1.2.apk` | 4.75 MB | **正式包**，v2 签名，装这个 |
-| `dist/同声译-1.2-debug.apk` | 6.9 MB | 调试包（包名带 `.debug`，可与正式包共存） |
+| `dist/同声译-1.3.apk` | 4.75 MB | **正式包**，v2 签名，装这个 |
+| `dist/同声译-1.3-debug.apk` | 5.85 MB | 调试包（包名带 `.debug`，可与正式包共存） |
 | `app/src/` | — | 全部源码 |
-| `app/src/test/` | — | 51 个单元测试 |
+| `app/src/test/` | — | 57 个单元测试 |
 
 ```
-同声译-1.2.apk  SHA-256
-ABD22A0CB23FFA15F72A5305A083F85CE7CF86C9E6DC3433CC2A53CB37599EDB
+同声译-1.3.apk  SHA-256
+2444BE3CF7F41127F5572E91FAA161CC3A0106AC728A679B07BCBE22BF10E88E
 ```
 
 安装（手机开 USB 调试后）：
 
 ```powershell
-adb install -r dist\同声译-1.2.apk
+adb install -r dist\同声译-1.3.apk
 ```

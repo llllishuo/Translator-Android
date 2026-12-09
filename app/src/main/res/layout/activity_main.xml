@@ -172,6 +172,15 @@
                         android:text="@string/btn_clear" />
                 </LinearLayout>
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAuto"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="40dp"
+                    android:text="@string/switch_auto"
+                    android:textSize="13sp"
+                    android:textColor="@color/md_on_surface" />
+
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/resultCard"
                     android:layout_width="match_parent"
@@ -197,6 +206,7 @@
                             android:orientation="horizontal">
 
                             <TextView
+                                android:id="@+id/resultDirection"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"

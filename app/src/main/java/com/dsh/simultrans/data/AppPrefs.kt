@@ -56,6 +56,11 @@ class AppPrefs(context: Context) {
         get() = sp.getBoolean(KEY_AUTO_SOURCE, true)
         set(value) = put { putBoolean(KEY_AUTO_SOURCE, value) }
 
+    /** 文本翻译：边打边译（打字停顿一下自动翻译，不必点按钮） */
+    var autoTranslate: Boolean
+        get() = sp.getBoolean(KEY_AUTO_TRANSLATE, true)
+        set(value) = put { putBoolean(KEY_AUTO_TRANSLATE, value) }
+
     /** 同传：边说边译（部分识别结果先译一遍） */
     var livePreview: Boolean
         get() = sp.getBoolean(KEY_LIVE_PREVIEW, true)
@@ -103,6 +108,7 @@ class AppPrefs(context: Context) {
         const val KEY_SRC_LANG = "src_lang"
         const val KEY_TGT_LANG = "tgt_lang"
         const val KEY_AUTO_SOURCE = "auto_source"
+        const val KEY_AUTO_TRANSLATE = "auto_translate"
         const val KEY_LIVE_PREVIEW = "live_preview"
         const val KEY_TTS = "tts_enabled"
         const val KEY_TTS_RATE = "tts_rate"

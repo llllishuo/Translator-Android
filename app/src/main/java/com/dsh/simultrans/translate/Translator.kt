@@ -13,9 +13,8 @@ class Translator(
     private val customPromptProvider: () -> String,
 ) {
 
-    /** @param from 为 null 表示源语言由模型自动判断 */
-    data class Result(val text: String, val from: Lang?, val to: Lang) {
-        val fromLabel: String get() = from?.label ?: "自动"
+    data class Result(val text: String, val from: Lang, val to: Lang) {
+        val fromLabel: String get() = from.label
     }
 
     /**
@@ -41,24 +40,20 @@ class Translator(
     }
 
     /**
-     * 源语言未知：让模型自己判断原文语言，翻成 [target]。
-     * 同时用本地脚本判断给历史记录标个大概的源语言。
+     * **语言对互译**：不做方向选择——输入更像哪一边就翻成另一边。
+     *
+     * 这就是界面上的「中文 ⇄ 越南语」：打中文出越南语，打越南语出中文，
+     * 不用切换左右。判断用 [DirectionPlanner.resolve]（书写系统，纯本地、零开销）。
+     * 两种语言都是拉丁字母（如英语/越南语）时无法靠字形区分，按 [a] 当作原文。
      */
-    suspend fun translateAutoSource(
+    suspend fun translateWithinPair(
         source: String,
-        target: Lang,
+        a: Lang,
+        b: Lang,
         onProgress: (String) -> Unit = {},
     ): Result {
-        val client = LlmClient(configProvider())
-        val acc = StringBuilder()
-        val text = client.complete(
-            systemPrompt = systemPromptAuto(target),
-            userText = source.trim(),
-        ) { delta ->
-            acc.append(delta)
-            onProgress(acc.toString())
-        }
-        return Result(clean(text), ScriptDetect.guess(source), target)
+        val (from, to) = DirectionPlanner.resolve(source, a, a, b)
+        return translate(source, from, to, onProgress)
     }
 
     /** 用当前配置做一次真实请求，返回 (结果, 耗时毫秒)。 */
@@ -87,22 +82,9 @@ class Translator(
         """.trimIndent()
     }
 
-    internal fun systemPromptAuto(target: Lang): String {
-        val custom = customPromptProvider().trim()
-        if (custom.isNotEmpty()) return expand(custom, null, target)
-        return """
-            你是一名专业翻译。请先自动判断用户输入的语言，再翻译成${target.label}。
-            规则：
-            1. 只输出译文本身：不要原文、不要解释、不要加引号、不要写「译文：」。
-            2. 输入可能来自语音识别，有错别字、缺标点或口语重复，请按语境理解后译得通顺。
-            3. 保留换行、编号与列表结构；数字、人名、专有名词、代码与网址保持准确。
-            4. 原文已经是${target.label}时原样输出。
-        """.trimIndent()
-    }
-
-    private fun expand(template: String, from: Lang?, to: Lang): String = template
-        .replace("{from}", from?.label ?: "原文语言")
-        .replace("{src}", from?.label ?: "原文语言")
+    private fun expand(template: String, from: Lang, to: Lang): String = template
+        .replace("{from}", from.label)
+        .replace("{src}", from.label)
         .replace("{to}", to.label)
         .replace("{dst}", to.label)
 

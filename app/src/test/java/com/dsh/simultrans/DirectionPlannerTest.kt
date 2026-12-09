@@ -41,6 +41,21 @@ class DirectionPlannerTest {
     }
 
     @Test
+    fun `语言对里出现第三门语言时按书写系统落到对应一侧`() {
+        // 语言对是中文 ⇄ 越南语，输入英文：属于拉丁字母，落到越南语一侧 → 译成中文
+        val (from, to) = DirectionPlanner.resolve("hello world", Lang.ZH, Lang.ZH, Lang.VI)
+        assertEquals(Lang.VI, from)
+        assertEquals(Lang.ZH, to)
+    }
+
+    @Test
+    fun `中文打成越南语在前也照样判成中文`() {
+        // 用户把语言对设成 越南语 ⇄ 中文（左右顺序相反），输入中文仍应判成中文
+        val (from, to) = DirectionPlanner.resolve("好的", Lang.VI, Lang.VI, Lang.ZH)
+        assertEquals(Lang.ZH, from)
+        assertEquals(Lang.VI, to)
+    }
+    @Test
     fun `只有数字时回退到语言对的第一个`() {
         val (from, to) = DirectionPlanner.resolve("1234", Lang.EN, Lang.ZH, Lang.EN)
         assertEquals(Lang.ZH, from)

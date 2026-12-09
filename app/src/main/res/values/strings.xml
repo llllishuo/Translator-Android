@@ -5,10 +5,10 @@
     <string name="mode_text">翻译</string>
     <string name="mode_voice">同传</string>
 
-    <string name="label_source_lang">源语言</string>
-    <string name="label_target_lang">目标语言</string>
-    <string name="label_source_auto">自动检测</string>
-    <string name="label_swap">交换语言</string>
+    <string name="label_source_lang">语言 A</string>
+    <string name="label_target_lang">语言 B</string>
+    <string name="label_swap">交换两种语言</string>
+    <string name="hint_auto_direction">两边互译 · 自动判断哪边是原文，翻成另一边</string>
     <string name="label_input">输入或语音输入要翻译的文字</string>
     <string name="label_result">译文</string>
 
@@ -21,7 +21,7 @@
     <string name="btn_stop">停止</string>
 
     <string name="pair_arrow_dir">%1$s → %2$s</string>
-    <string name="direction_auto">自动 → %1$s</string>
+    <string name="direction_auto">自动判断方向…</string>
     <string name="switch_auto">边打边译</string>
     <string name="translating_now">正在识别…</string>
     <string name="live_dot">●</string>

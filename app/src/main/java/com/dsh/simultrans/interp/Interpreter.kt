@@ -110,7 +110,8 @@ class Interpreter(
         session++
         langA = a
         langB = b
-        preferred = a
+        // 上次说成功的语言优先（例如一直是中文，就不必每句都先从越南语空跑一遍）
+        preferred = prefs.lastSpokenLang.takeIf { it == a || it == b } ?: a
         foreignStreak = 0
         invalidTurns = 0
         running = true
@@ -155,7 +156,7 @@ class Interpreter(
     /** 开始新的一句：先定好这一句的尝试顺序，再听第一种语言。 */
     private fun beginTurn(token: Int) {
         if (token != session || !running) return
-        turnOrder = RecognitionPolicy.order(langA, langB, preferred, prefs.autoDetectSource)
+        turnOrder = RecognitionPolicy.order(langA, langB, preferred, autoDetect = true)
         turnIndex = 0
         listen(token, turnOrder[0])
     }
@@ -243,6 +244,7 @@ class Interpreter(
         )
         preferred = nextPreferred
         foreignStreak = nextStreak
+        prefs.lastSpokenLang = lang
         turnOrder = emptyList()
 
         val to = otherOf(lang)

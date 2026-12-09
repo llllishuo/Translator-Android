@@ -51,15 +51,15 @@ class AppPrefs(context: Context) {
         get() = Lang.fromCode(sp.getString(KEY_TGT_LANG, Lang.EN.code))
         set(value) = put { putString(KEY_TGT_LANG, value.code) }
 
-    /** 文本翻译：源语言自动检测（关掉则用 [sourceLang]）。同传始终自动判断，不看这个开关。 */
-    var autoDetectSource: Boolean
-        get() = sp.getBoolean(KEY_AUTO_SOURCE, true)
-        set(value) = put { putBoolean(KEY_AUTO_SOURCE, value) }
-
     /** 文本翻译：边打边译（打字停顿一下自动翻译，不必点按钮） */
     var autoTranslate: Boolean
         get() = sp.getBoolean(KEY_AUTO_TRANSLATE, true)
         set(value) = put { putBoolean(KEY_AUTO_TRANSLATE, value) }
+
+    /** 最近一次成功识别的语言：同传下一句优先用它去听，避免每次都从"另一种语言"空跑一遍 */
+    var lastSpokenLang: Lang
+        get() = Lang.fromCode(sp.getString(KEY_LAST_SPOKEN, Lang.ZH.code))
+        set(value) = put { putString(KEY_LAST_SPOKEN, value.code) }
 
     /** 同传：边说边译（部分识别结果先译一遍） */
     var livePreview: Boolean
@@ -107,8 +107,8 @@ class AppPrefs(context: Context) {
         const val KEY_PROMPT = "custom_prompt"
         const val KEY_SRC_LANG = "src_lang"
         const val KEY_TGT_LANG = "tgt_lang"
-        const val KEY_AUTO_SOURCE = "auto_source"
         const val KEY_AUTO_TRANSLATE = "auto_translate"
+        const val KEY_LAST_SPOKEN = "last_spoken_lang"
         const val KEY_LIVE_PREVIEW = "live_preview"
         const val KEY_TTS = "tts_enabled"
         const val KEY_TTS_RATE = "tts_rate"

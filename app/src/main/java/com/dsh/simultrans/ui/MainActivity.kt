@@ -60,6 +60,9 @@ class MainActivity : AppCompatActivity() {
 
     /** 上一次已经翻译过的原文，避免同一段文字重复请求 */
     private var lastTranslatedSource = ""
+
+    /** 上一次译文的语言（朗读时用它，而不是固定用「目标语言」） */
+    private var lastResultLang: Lang? = null
     private var lastErrorToastAt = 0L
     private var lastErrorToastMsg = ""
 
@@ -254,28 +257,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupLanguages() {
-        val sourceItems = listOf(getString(R.string.label_source_auto)) + Lang.labels()
-        binding.srcLang.setAdapter(ArrayAdapter(this, R.layout.item_dropdown, sourceItems))
+        binding.srcLang.setAdapter(ArrayAdapter(this, R.layout.item_dropdown, Lang.labels()))
         binding.tgtLang.setAdapter(ArrayAdapter(this, R.layout.item_dropdown, Lang.labels()))
 
         binding.srcLang.setOnItemClickListener { _, _, position, _ ->
-            if (position == 0) {
-                prefs.autoDetectSource = true
-            } else {
-                val picked = Lang.entries.getOrNull(position - 1) ?: return@setOnItemClickListener
-                prefs.autoDetectSource = false
-                if (picked == prefs.targetLang) {
-                    prefs.targetLang = prefs.sourceLang
-                    binding.tgtLang.setText(prefs.targetLang.label, false)
-                }
-                prefs.sourceLang = picked
+            val picked = Lang.entries.getOrNull(position) ?: return@setOnItemClickListener
+            if (picked == prefs.targetLang) {
+                prefs.targetLang = prefs.sourceLang
+                binding.tgtLang.setText(prefs.targetLang.label, false)
             }
+            prefs.sourceLang = picked
             onLanguagesChanged()
         }
 
         binding.tgtLang.setOnItemClickListener { _, _, position, _ ->
             val picked = Lang.entries.getOrNull(position) ?: return@setOnItemClickListener
-            if (picked == prefs.sourceLang && !prefs.autoDetectSource) {
+            if (picked == prefs.sourceLang) {
                 prefs.sourceLang = prefs.targetLang
                 binding.srcLang.setText(prefs.sourceLang.label, false)
             }
@@ -291,6 +288,7 @@ class MainActivity : AppCompatActivity() {
         binding.clearBtn.setOnClickListener {
             translateJob?.cancel()
             lastTranslatedSource = ""
+            lastResultLang = null
             binding.inputText.setText("")
             binding.resultCard.visibility = View.GONE
             binding.resultText.text = ""
@@ -309,7 +307,7 @@ class MainActivity : AppCompatActivity() {
             if (text.isBlank()) {
                 toast(getString(R.string.msg_empty))
             } else {
-                tts.speak(text, prefs.targetLang, prefs.ttsRate)
+                tts.speak(text, lastResultLang ?: prefs.targetLang, prefs.ttsRate)
             }
         }
         binding.micTextBtn.setOnClickListener { toggleDictation() }
@@ -394,28 +392,19 @@ class MainActivity : AppCompatActivity() {
         binding.resultProgress.visibility = View.VISIBLE
         binding.resultText.text = ""
 
-        val auto = prefs.autoDetectSource
-        val from = prefs.sourceLang
-        val to = prefs.targetLang
-        binding.resultDirection.text = if (auto) {
-            getString(R.string.direction_auto, to.label)
-        } else {
-            getString(R.string.pair_arrow_dir, from.label, to.label)
-        }
+        val a = prefs.sourceLang
+        val b = prefs.targetLang
+        // 语言对互译：不按左右定方向，输入更像哪边就翻成另一边
+        binding.resultDirection.setText(R.string.direction_auto)
 
         translateJob = lifecycleScope.launch {
             try {
-                val result = if (auto) {
-                    translator.translateAutoSource(source, to) { acc ->
-                        binding.root.post { binding.resultText.text = acc }
-                    }
-                } else {
-                    translator.translate(source, from, to) { acc ->
-                        binding.root.post { binding.resultText.text = acc }
-                    }
+                val result = translator.translateWithinPair(source, a, b) { acc ->
+                    binding.root.post { binding.resultText.text = acc }
                 }
                 binding.resultText.text = result.text
                 lastTranslatedSource = source
+                lastResultLang = result.to
                 binding.resultDirection.text =
                     getString(R.string.pair_arrow_dir, result.fromLabel, result.to.label)
                 history.addEntry(
@@ -459,8 +448,9 @@ class MainActivity : AppCompatActivity() {
             dictationOrder = RecognitionPolicy.order(
                 myLang = prefs.sourceLang,
                 otherLang = prefs.targetLang,
-                preferred = prefs.sourceLang,
-                autoDetect = prefs.autoDetectSource,
+                preferred = prefs.lastSpokenLang.takeIf { it == prefs.sourceLang || it == prefs.targetLang }
+                    ?: prefs.sourceLang,
+                autoDetect = true,
             )
             dictationIndex = 0
             binding.micTextBtn.setIconResource(R.drawable.ic_stop)
@@ -587,17 +577,13 @@ class MainActivity : AppCompatActivity() {
         val source = prefs.sourceLang
         prefs.sourceLang = prefs.targetLang
         prefs.targetLang = source
-        prefs.autoDetectSource = false
         binding.srcLang.setText(prefs.sourceLang.label, false)
         binding.tgtLang.setText(prefs.targetLang.label, false)
         onLanguagesChanged()
     }
 
     private fun syncFromPrefs() {
-        binding.srcLang.setText(
-            if (prefs.autoDetectSource) getString(R.string.label_source_auto) else prefs.sourceLang.label,
-            false,
-        )
+        binding.srcLang.setText(prefs.sourceLang.label, false)
         binding.tgtLang.setText(prefs.targetLang.label, false)
         binding.switchTts.isChecked = prefs.ttsEnabled
         binding.switchLive.isChecked = prefs.livePreview

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="card_stroke">1dp</dimen>
-    <dimen name="card_stroke_active">2dp</dimen>
     <dimen name="screen_padding">16dp</dimen>
     <dimen name="card_corner">20dp</dimen>
 </resources>

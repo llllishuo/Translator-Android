@@ -55,6 +55,19 @@ class TranslatorTest {
     }
 
     @Test
+    fun `自动检测模式的提示词要求先判断语种`() {
+        val prompt = translator().systemPromptAuto(Lang.JA)
+        assertTrue(prompt.contains("自动判断"))
+        assertTrue(prompt.contains(Lang.JA.label))
+    }
+
+    @Test
+    fun `自动检测模式下自定义提示词的源语言占位符有兜底`() {
+        val prompt = translator("把{from}翻译成{to}").systemPromptAuto(Lang.EN)
+        assertEquals("把原文语言翻译成英语", prompt)
+    }
+
+    @Test
     fun `方向判断-中文说给中英卡`() {
         assertEquals(Lang.ZH, ScriptDetect.pickSource("今天天气不错", Lang.ZH, Lang.EN))
     }

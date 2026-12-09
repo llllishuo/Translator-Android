@@ -3,11 +3,14 @@ package com.dsh.simultrans.translate
 import com.dsh.simultrans.data.Lang
 
 /**
- * 双向同传的方向判断：看输入文本里的书写系统，决定用户刚刚说的是哪一侧的语言。
- * 纯启发式、零网络开销；判不准时回退到「A → B」。
+ * 语种判断：只看书写系统，纯本地、零网络开销。
+ *
+ * 同传靠它决定「这句说的是哪一边的语言」，从而自动选翻译方向。
+ * 拉丁字母系（英/法/德/西/葡/意/越）之间无法靠字形区分，此时按传入的优先语言处理。
  */
 object ScriptDetect {
 
+    /** text 更像 a 还是更像 b；判断不出时返回 a。 */
     fun pickSource(text: String, a: Lang, b: Lang): Lang {
         if (a == b) return a
         val kana = count(text) { isKana(it) }
@@ -27,6 +30,27 @@ object ScriptDetect {
             han > 0 && (a == Lang.ZH || b == Lang.ZH) -> if (a == Lang.ZH) a else b
             else -> a
         }
+    }
+
+    /** 这段文本是否像 [lang]：非拉丁语系看有没有对应字符，拉丁语系看有没有拉丁字母。 */
+    fun matches(lang: Lang, text: String): Boolean {
+        if (text.isBlank()) return false
+        return if (lang.latin) text.any { isLatinLetter(it) } else scriptScore(lang, text) > 0
+    }
+
+    /** 猜源语言；只对非拉丁文字可靠，拉丁文字返回 null（由调用方显示「自动」）。 */
+    fun guess(text: String): Lang? {
+        if (text.isBlank()) return null
+        var best: Lang? = null
+        var bestScore = 0
+        Lang.entries.filterNot { it.latin }.forEach { lang ->
+            val score = scriptScore(lang, text)
+            if (score > bestScore) {
+                bestScore = score
+                best = lang
+            }
+        }
+        return if (bestScore > 0) best else null
     }
 
     private fun scriptScore(lang: Lang, text: String): Int {

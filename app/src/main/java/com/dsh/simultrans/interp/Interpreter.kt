@@ -9,30 +9,28 @@ import com.dsh.simultrans.net.LlmException
 import com.dsh.simultrans.speech.RecognitionErrors
 import com.dsh.simultrans.speech.RecognizerController
 import com.dsh.simultrans.speech.TtsSpeaker
+import com.dsh.simultrans.translate.DirectionPlanner
+import com.dsh.simultrans.translate.ScriptDetect
 import com.dsh.simultrans.translate.Translator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 一次同传的方向：from 说完翻译成 to。 */
-data class Direction(val from: Lang, val to: Lang)
-
 /**
- * 同声传译的状态机。
+ * 同声传译：**一个按键**，自动识别语种、自动选方向、自动朗读。
  *
  * ```
- *            start              最终识别结果            译文到手
- *   IDLE ───────────► LISTENING ────────────► TRANSLATING ──────────► SPEAKING
- *     ▲                  │                        │                    │
- *     │  不可恢复的错误   │                        │  失败 / 关闭朗读     │ 朗读完成 / 看门狗超时
- *     └──────────────────┴────────────────────────┴──── 循环中 → LISTENING ┘
+ * 点一下 ──► 聆听(A) ──听到内容──► 判断语种 ──► 翻译成另一边 ──► 朗读 ──┐
+ *              │  ↑                                                    │
+ *              │  └── 没听清/听不到 → 换另一种语言再听一次（只重试一次）─┘
+ *              └──────────── 一直循环，直到再点一下停止 ────────────────┘
  * ```
  *
- * 三个关键约束：
- * 1. 朗读时绝不聆听——否则麦克风会听到手机扬声器，形成自我翻译的死循环。
- * 2. 每次进入新状态都递增 [session]，迟到的回调据此作废，不会串到下一轮。
- * 3. 朗读有看门狗兜底：即使 TTS 引擎不回调 onDone，状态也不会卡在 SPEAKING。
+ * 三条硬约束：
+ * 1. 朗读时绝不聆听——否则麦克风听到扬声器，形成自己翻译自己的死循环。
+ * 2. 每轮递增 [session]，迟到的回调据此作废，不会串到下一句。
+ * 3. 朗读有看门狗兜底，TTS 引擎不回调 onDone 也不会卡在 SPEAKING。
  */
 class Interpreter(
     private val scope: CoroutineScope,
@@ -46,16 +44,20 @@ class Interpreter(
     interface Effects {
         fun onState(state: State)
 
-        /** 当前正在聆听的方向（界面据此高亮卡片） */
-        fun onDirection(dir: Direction?)
+        /** 这一轮用哪种语言在听（界面提示「正在听：中文」） */
+        fun onListeningLanguage(lang: Lang)
 
+        /** 正在识别的中间结果 */
         fun onPartial(text: String)
 
-        fun onFinalSource(text: String)
+        /** 这句的原文定稿，附带自动判断出的方向 */
+        fun onSource(text: String, from: Lang, to: Lang)
 
-        fun onStreaming(card: Direction, text: String)
+        /** 译文的流式增量（累计文本） */
+        fun onStreaming(text: String)
 
-        fun onTranslation(card: Direction, actualFrom: Lang, actualTo: Lang, source: String, text: String)
+        /** 译文定稿 */
+        fun onTranslation(text: String, from: Lang, to: Lang)
 
         fun onError(message: String)
     }
@@ -65,54 +67,49 @@ class Interpreter(
     private val main = Handler(Looper.getMainLooper())
 
     private var state = State.IDLE
-    private var direction: Direction? = null
-    private var looping = false
+    private var running = false
     private var session = 0
+    private var langA = Lang.ZH
+    private var langB = Lang.EN
+    private var preferred = Lang.ZH
+    private var silentTurns = 0
+
     private var translateJob: Job? = null
     private var previewJob: Job? = null
     private var watchdog: Runnable? = null
-    private var lastPreviewText = ""
+    private var lastPreview = ""
     private var lastPreviewAt = 0L
-    private var lastFinalText = ""
-    private var consecutiveErrors = 0
 
     val currentState: State get() = state
-    val currentDirection: Direction? get() = direction
-    val isLooping: Boolean get() = looping
+    val isRunning: Boolean get() = running
 
-    fun startOnce(from: Lang, to: Lang) = start(Direction(from, to), loop = false)
+    /** 唯一入口：一个按键 = 开始 / 停止。 */
+    fun toggle(a: Lang, b: Lang) {
+        if (running) stop() else start(a, b)
+    }
 
-    fun startLoop(from: Lang, to: Lang) = start(Direction(from, to), loop = true)
-
-    private fun start(dir: Direction, loop: Boolean) {
-        halt(notifyState = false)
+    fun start(a: Lang, b: Lang) {
+        if (running) halt()
         session++
-        direction = dir
-        looping = loop
-        consecutiveErrors = 0
-        lastFinalText = ""
-        lastPreviewText = ""
-        effects.onDirection(dir)
+        langA = a
+        langB = b
+        preferred = a
+        silentTurns = 0
+        running = true
         setState(State.LISTENING)
-        listen(session)
+        listen(session, a, attempt = 0)
     }
 
-    /** 用户主动停止（或界面切走）：取消一切、回到 IDLE。 */
-    fun stop() = halt(notifyState = true)
+    fun stop() = halt()
 
-    /** 按住说话松手：让引擎把当前这句话收尾。 */
-    fun finishListening() {
-        if (state == State.LISTENING) speech.stop()
-    }
-
-    /** TTS 朗读结束（由 MainActivity 从 TtsSpeaker 回调里转发）。 */
+    /** TTS 朗读结束（MainActivity 从 TtsSpeaker 回调转发进来）。 */
     fun onSpeakFinished() {
         if (state == State.SPEAKING) afterTurn()
     }
 
-    private fun halt(notifyState: Boolean) {
+    private fun halt() {
         session++
-        looping = false
+        running = false
         translateJob?.cancel()
         translateJob = null
         previewJob?.cancel()
@@ -121,12 +118,8 @@ class Interpreter(
         watchdog = null
         speech.cancel()
         tts.stop()
-        direction = null
         if (state != State.IDLE) {
             state = State.IDLE
-            effects.onDirection(null)
-            if (notifyState) effects.onState(State.IDLE)
-        } else if (notifyState) {
             effects.onState(State.IDLE)
         }
     }
@@ -137,54 +130,132 @@ class Interpreter(
         effects.onState(next)
     }
 
-    // ---------------------------------------------------------------- 聆听
+    // ------------------------------------------------------------------ 聆听
 
-    private fun listen(token: Int) {
-        val dir = direction ?: return
-        if (token != session || !isActive) return
+    private fun listen(token: Int, engineLang: Lang, attempt: Int) {
+        if (token != session || !running) return
         tts.stop()
         setState(State.LISTENING)
-        effects.onDirection(dir)
-        speech.start(dir.from, object : RecognizerController.Listener {
+        effects.onListeningLanguage(engineLang)
+        speech.start(engineLang, object : RecognizerController.Listener {
             override fun onReady() = Unit
+
+            override fun onEndOfSpeech() = Unit
 
             override fun onPartial(text: String) {
                 if (token != session) return
-                handlePartial(text)
+                effects.onPartial(text)
+                previewIfUseful(text, engineLang, token)
             }
 
             override fun onFinal(text: String) {
                 if (token != session) return
-                handleFinal(text)
+                handleTurnText(token, text, engineLang, attempt)
             }
-
-            override fun onEndOfSpeech() = Unit
 
             override fun onError(code: Int, message: String) {
                 if (token != session) return
-                handleSpeechError(code, message)
+                handleTurnError(token, code, message, engineLang, attempt)
             }
         })
     }
 
-    private val isActive: Boolean get() = looping || state != State.IDLE
+    private fun handleTurnText(token: Int, text: String, engineLang: Lang, attempt: Int) {
+        previewJob?.cancel()
+        previewJob = null
+        lastPreview = ""
 
-    private fun handlePartial(text: String) {
-        effects.onPartial(text)
+        if (text.isBlank()) {
+            handleSilence(token, engineLang, attempt, null)
+            return
+        }
+
+        silentTurns = 0
+        val (from, to) = DirectionPlanner.resolve(text, engineLang, langA, langB)
+        preferred = from
+        effects.onSource(text, from, to)
+        setState(State.TRANSLATING)
+
+        translateJob = scope.launch {
+            try {
+                val result = translator.translate(text, from, to) { acc ->
+                    main.post { if (token == session) effects.onStreaming(acc) }
+                }
+                if (token != session) return@launch
+                effects.onTranslation(result.text, from, to)
+                speakOrContinue(result.text, to)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (token != session) return@launch
+                val message = if (e is LlmException) {
+                    e.message.orEmpty()
+                } else {
+                    e.message.orEmpty()
+                }
+                effects.onError(message.ifBlank { "翻译失败" })
+                // 接口出错就停，避免连续同传把额度打空
+                halt()
+            }
+        }
+    }
+
+    private fun handleTurnError(
+        token: Int,
+        code: Int,
+        message: String,
+        engineLang: Lang,
+        attempt: Int,
+    ) {
+        if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+            effects.onError(message)
+            halt()
+            return
+        }
+        if (!RecognitionErrors.isRecoverable(code)) {
+            effects.onError(message)
+            halt()
+            return
+        }
+        handleSilence(token, engineLang, attempt, message)
+    }
+
+    /**
+     * 没听清：先用另一种语言再听一次（这是「自动语种」的核心——
+     * 引擎只能听一种语言，换个语种重听就等于自动切换）。
+     */
+    private fun handleSilence(token: Int, engineLang: Lang, attempt: Int, hint: String?) {
+        if (DirectionPlanner.shouldRetryWithOther(attempt, hasText = false)) {
+            val other = DirectionPlanner.otherOf(engineLang, langA, langB)
+            main.postDelayed({ if (token == session && running) listen(token, other, 1) }, RETRY_DELAY_MS)
+            return
+        }
+        silentTurns++
+        if (silentTurns >= MAX_SILENT_TURNS) {
+            effects.onError(hint?.takeIf { it.isNotBlank() } ?: "连续几次没听清，已停止")
+            halt()
+            return
+        }
+        val next = preferred
+        main.postDelayed({ if (token == session && running) listen(token, next, 0) }, RESPIN_DELAY_MS)
+    }
+
+    /** 边说边译：只预译「看起来确实属于当前识别语种」的中间结果，避免拿乱码去翻。 */
+    private fun previewIfUseful(text: String, engineLang: Lang, token: Int) {
         if (!prefs.livePreview) return
-        if (text.length < 2 || text == lastPreviewText) return
+        if (text.length < 2 || text == lastPreview) return
+        if (!ScriptDetect.matches(engineLang, text)) return
         val now = System.currentTimeMillis()
         if (now - lastPreviewAt < PREVIEW_INTERVAL_MS) return
         lastPreviewAt = now
-        lastPreviewText = text
+        lastPreview = text
 
-        val card = direction ?: return
-        val token = session
+        val (from, to) = DirectionPlanner.resolve(text, engineLang, langA, langB)
         previewJob?.cancel()
         previewJob = scope.launch {
             try {
-                translator.translate(text, card.from, card.to) { acc ->
-                    main.post { if (token == session && state == State.LISTENING) effects.onStreaming(card, acc) }
+                translator.translate(text, from, to) { acc ->
+                    main.post { if (token == session && state == State.LISTENING) effects.onStreaming(acc) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -194,76 +265,15 @@ class Interpreter(
         }
     }
 
-    private fun handleFinal(text: String) {
-        previewJob?.cancel()
-        previewJob = null
-        lastPreviewText = ""
+    // ------------------------------------------------------------------ 朗读
 
-        if (text.isBlank() || text == lastFinalText) {
-            restartOrFinish()
-            return
-        }
-        lastFinalText = text
-        consecutiveErrors = 0
-
-        val card = direction ?: return
-        effects.onFinalSource(text)
-        setState(State.TRANSLATING)
-
-        val token = session
-        translateJob = scope.launch {
-            try {
-                val result = translator.translateAuto(text, card.from, card.to) { acc ->
-                    main.post { if (token == session) effects.onStreaming(card, acc) }
-                }
-                if (token != session) return@launch
-                effects.onTranslation(card, result.from, result.to, text, result.text)
-                speakOrFinish(result.text, result.to)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (token != session) return@launch
-                val msg = if (e is LlmException) e.message.orEmpty() else (e.message ?: "翻译失败")
-                effects.onError(msg.ifBlank { "翻译失败" })
-                // 接口出错就停，避免连续同传把额度打空
-                halt(notifyState = true)
-            }
-        }
-    }
-
-    private fun handleSpeechError(code: Int, message: String) {
-        if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-            effects.onError(message)
-            halt(notifyState = true)
-            return
-        }
-        if (!looping) {
-            // 单次模式：没听清就直接提示并结束，用户再点一次即可
-            effects.onError(message)
-            halt(notifyState = true)
-            return
-        }
-        consecutiveErrors++
-        if (consecutiveErrors > MAX_CONSECUTIVE_ERRORS || !RecognitionErrors.isRecoverable(code)) {
-            effects.onError(message)
-            halt(notifyState = true)
-            return
-        }
-        val token = session
-        main.postDelayed({ if (token == session && looping) listen(token) }, 400)
-    }
-
-    // ---------------------------------------------------------------- 朗读
-
-    private fun speakOrFinish(text: String, lang: Lang) {
+    private fun speakOrContinue(text: String, lang: Lang) {
         if (!prefs.ttsEnabled || text.isBlank()) {
             afterTurn()
             return
         }
         setState(State.SPEAKING)
-        val started = tts.speak(text, lang, prefs.ttsRate)
-        if (!started) {
-            // 语言包缺失或引擎未就绪：不阻塞流程
+        if (!tts.speak(text, lang, prefs.ttsRate)) {
             afterTurn()
             return
         }
@@ -280,44 +290,21 @@ class Interpreter(
         main.postDelayed(runnable, WATCHDOG_MS)
     }
 
-    // ---------------------------------------------------------------- 收尾
-
     private fun afterTurn() {
         watchdog?.let { main.removeCallbacks(it) }
         watchdog = null
-        if (!looping) {
-            finishTurn()
-            return
-        }
+        if (!running) return
         val token = session
         setState(State.LISTENING)
-        main.postDelayed({ if (token == session && looping) listen(token) }, RESTART_DELAY_MS)
-    }
-
-    private fun restartOrFinish() {
-        if (!looping) {
-            finishTurn()
-            return
-        }
-        val token = session
-        main.postDelayed({ if (token == session && looping) listen(token) }, RESTART_DELAY_MS)
-    }
-
-    private fun finishTurn() {
-        session++
-        looping = false
-        direction = null
-        watchdog?.let { main.removeCallbacks(it) }
-        watchdog = null
-        state = State.IDLE
-        effects.onDirection(null)
-        effects.onState(State.IDLE)
+        main.postDelayed({ if (token == session && running) listen(token, preferred, 0) }, RESTART_DELAY_MS)
     }
 
     private companion object {
         const val PREVIEW_INTERVAL_MS = 900L
-        const val RESTART_DELAY_MS = 320L
+        const val RETRY_DELAY_MS = 150L
+        const val RESPIN_DELAY_MS = 350L
+        const val RESTART_DELAY_MS = 280L
         const val WATCHDOG_MS = 30_000L
-        const val MAX_CONSECUTIVE_ERRORS = 3
+        const val MAX_SILENT_TURNS = 3
     }
 }

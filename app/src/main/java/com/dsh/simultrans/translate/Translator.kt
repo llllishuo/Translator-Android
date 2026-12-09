@@ -13,9 +13,13 @@ class Translator(
     private val customPromptProvider: () -> String,
 ) {
 
-    data class Result(val text: String, val from: Lang, val to: Lang)
+    /** @param from 为 null 表示源语言由模型自动判断 */
+    data class Result(val text: String, val from: Lang?, val to: Lang) {
+        val fromLabel: String get() = from?.label ?: "自动"
+    }
 
     /**
+     * 指定方向的翻译。
      * @param onProgress 收到**累计**文本时回调（用于界面边收边显示）
      */
     suspend fun translate(
@@ -36,16 +40,25 @@ class Translator(
         return Result(clean(text), from, to)
     }
 
-    /** 双向：自动判断说话人用的是哪一侧语言，译成另一侧。 */
-    suspend fun translateAuto(
+    /**
+     * 源语言未知：让模型自己判断原文语言，翻成 [target]。
+     * 同时用本地脚本判断给历史记录标个大概的源语言。
+     */
+    suspend fun translateAutoSource(
         source: String,
-        a: Lang,
-        b: Lang,
+        target: Lang,
         onProgress: (String) -> Unit = {},
     ): Result {
-        val from = ScriptDetect.pickSource(source, a, b)
-        val to = if (from == a) b else a
-        return translate(source, from, to, onProgress)
+        val client = LlmClient(configProvider())
+        val acc = StringBuilder()
+        val text = client.complete(
+            systemPrompt = systemPromptAuto(target),
+            userText = source.trim(),
+        ) { delta ->
+            acc.append(delta)
+            onProgress(acc.toString())
+        }
+        return Result(clean(text), ScriptDetect.guess(source), target)
     }
 
     /** 用当前配置做一次真实请求，返回 (结果, 耗时毫秒)。 */
@@ -74,9 +87,22 @@ class Translator(
         """.trimIndent()
     }
 
-    private fun expand(template: String, from: Lang, to: Lang): String = template
-        .replace("{from}", from.label)
-        .replace("{src}", from.label)
+    internal fun systemPromptAuto(target: Lang): String {
+        val custom = customPromptProvider().trim()
+        if (custom.isNotEmpty()) return expand(custom, null, target)
+        return """
+            你是一名专业翻译。请先自动判断用户输入的语言，再翻译成${target.label}。
+            规则：
+            1. 只输出译文本身：不要原文、不要解释、不要加引号、不要写「译文：」。
+            2. 输入可能来自语音识别，有错别字、缺标点或口语重复，请按语境理解后译得通顺。
+            3. 保留换行、编号与列表结构；数字、人名、专有名词、代码与网址保持准确。
+            4. 原文已经是${target.label}时原样输出。
+        """.trimIndent()
+    }
+
+    private fun expand(template: String, from: Lang?, to: Lang): String = template
+        .replace("{from}", from?.label ?: "原文语言")
+        .replace("{src}", from?.label ?: "原文语言")
         .replace("{to}", to.label)
         .replace("{dst}", to.label)
 

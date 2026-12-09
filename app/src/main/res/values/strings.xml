@@ -2,41 +2,48 @@
 <resources>
     <string name="app_name">同声译</string>
 
-    <string name="mode_text">文本</string>
+    <string name="mode_text">翻译</string>
     <string name="mode_voice">同传</string>
 
     <string name="label_source_lang">源语言</string>
     <string name="label_target_lang">目标语言</string>
+    <string name="label_source_auto">自动检测</string>
     <string name="label_swap">交换语言</string>
-    <string name="label_input">粘贴或输入要翻译的文字</string>
+    <string name="label_input">输入或语音输入要翻译的文字</string>
     <string name="label_result">译文</string>
 
     <string name="btn_translate">翻译</string>
     <string name="btn_clear">清空</string>
     <string name="btn_copy">复制译文</string>
     <string name="btn_read">朗读译文</string>
-    <string name="btn_speak">说话</string>
+    <string name="btn_voice">语音输入</string>
+    <string name="btn_start">开始同传</string>
     <string name="btn_stop">停止</string>
 
-    <string name="hint_voice">点一下开始说，说完自动翻译并朗读；开启「连续聆听」会自动循环，适合会议同传。两侧按钮各用一种语言，避免识别引擎听错语种。</string>
-    <string name="switch_loop">连续聆听（同声传译）</string>
-    <string name="switch_live">边说边译（更实时，调用更多）</string>
-    <string name="switch_tts">自动朗读译文</string>
-    <string name="switch_hold">按住说话（松手即译）</string>
+    <string name="pair_arrow">%1$s ⇄ %2$s</string>
+    <string name="pair_arrow_dir">%1$s → %2$s</string>
+    <string name="translating_now">正在识别…</string>
+    <string name="live_dot">●</string>
 
+    <string name="listening_language">正在听：%1$s</string>
     <string name="state_listening">正在聆听…</string>
     <string name="state_translating">翻译中…</string>
     <string name="state_speaking">朗读中…</string>
-    <string name="placeholder_source">原文</string>
-    <string name="placeholder_target">译文</string>
+    <string name="state_idle_hint">点一下开始同传</string>
+
+    <string name="hint_voice_empty">点下方按钮开始\n自动识别语种 · 边说边译 · 自动朗读</string>
+    <string name="switch_tts">自动朗读</string>
+    <string name="switch_live">边说边译</string>
 
     <string name="menu_history">历史</string>
     <string name="menu_settings">设置</string>
+    <string name="menu_export">导出</string>
+    <string name="menu_share">分享</string>
     <string name="menu_clear_all">清空</string>
 
-    <string name="title_history">翻译历史</string>
+    <string name="title_history">历史记录</string>
     <string name="title_settings">设置</string>
-    <string name="history_empty">还没有翻译记录</string>
+    <string name="history_empty">还没有对话记录</string>
 
     <string name="not_configured_title">还没有配置翻译接口</string>
     <string name="not_configured_msg">同声译需要一个兼容 OpenAI 协议的大模型 API（如 DeepSeek、Kimi、智谱、本地 Ollama）。点「去设置」填入 API 地址、模型名和密钥，密钥只保存在本机。</string>
@@ -48,11 +55,14 @@
     <string name="msg_enter_text">请先输入要翻译的文字</string>
     <string name="msg_copied">已复制</string>
     <string name="msg_empty">内容还是空的</string>
-    <string name="msg_mic_denied">没有麦克风权限，无法语音翻译</string>
+    <string name="msg_mic_denied">没有麦克风权限，无法语音输入</string>
     <string name="msg_tts_missing">系统缺少「%1$s」语音包，请到系统设置里安装后再朗读</string>
-    <string name="msg_delete_confirm">删除这条记录？</string>
-    <string name="msg_clear_confirm">清空全部翻译历史？</string>
+    <string name="msg_delete_confirm">删除这一轮对话？</string>
+    <string name="msg_clear_confirm">清空全部对话记录？</string>
     <string name="msg_translate_failed">翻译失败</string>
+    <string name="msg_exported">已导出到所选位置</string>
+    <string name="msg_export_failed">导出失败：%1$s</string>
+    <string name="msg_nothing_to_export">还没有可导出的内容</string>
 
     <string name="settings_provider">接口提供方</string>
     <string name="settings_base_url">API 地址（Base URL）</string>
@@ -71,6 +81,4 @@
     <string name="test_running">正在测试…</string>
     <string name="test_ok">连接正常（%1$d 毫秒）\n返回：%2$s</string>
     <string name="test_failed">连接失败：%1$s</string>
-
-    <string name="pair_label">%1$s → %2$s</string>
 </resources>

@@ -8,7 +8,7 @@
 
 ## 一、三步就能用
 
-1. **装 APK**：下载 [dist/同声译-1.1.apk](dist/同声译-1.1.apk)，传到手机（微信/数据线/网盘都行），点开安装，允许"安装未知来源应用"。
+1. **装 APK**：下载 [dist/同声译-1.2.apk](dist/同声译-1.2.apk)，传到手机（微信/数据线/网盘都行），点开安装，允许"安装未知来源应用"。
 2. **填 API**：打开 app → 右上角 ⚙️ → 「接口提供方」选 **DeepSeek**（地址和模型自动填好）→ 粘贴 API Key → 「测试连接」→ 保存。
 3. **开始用**：
    - **同传**页：点一下中间那个大圆按钮，然后正常说话（中文或英文都行），说完自动翻译 + 朗读，再点一下停止。
@@ -39,12 +39,16 @@
 ```
 
 - **只有一个按键**：点一下开始，之后一直循环「聆听 → 识别 → 判断语种 → 翻译 → 朗读」，再点一下停。
-- **自动判断方向**：你说中文就翻成英文，说英文就翻成中文，**不需要选方向、不需要换按钮**。
-  原理有两条：① 系统识别引擎一次只能听一种语言，所以先用一个语种听，**听不到就自动换另一种语种再听一次**；② 拿到文字后按书写系统（汉字/假名/谚文/西里尔/拉丁）判断是哪一边的语言，另一边就是译文目标。
+- **语言对两个页面共用**：顶部那两个下拉（源语言 / 目标语言 + 中间的 ⇄）在「翻译」和「同传」里是同一份设置，改哪边都一样，同传方向永远跟着它走。源语言可以选「自动检测」。
+- **自动判断方向**：你说中文就翻成英文，说英文就翻成中文，**不需要选方向、不需要换按钮**。系统识别引擎一次只能听一种语言，所以做了三件事：
+  1. **先听我的语言**（源语言），结果不可信才换对方语言重听一次；
+  2. **结果必须过可信度校验**才拿去翻译——长度够、书写系统和引擎语言一致、置信度不太低；「对方语言」的要求更严（要更长、置信度更高）。
+     这条就是修 v1.1 那个 bug 的地方：用错语言的引擎**不会报错**，而是吐一串另一种语言的乱码（越南语引擎听中文 → 一串拉丁字母），以前会被当成"识别成功"直接翻；
+  3. **语言惯性**：对方语言连续两句识别成功，才把"优先听哪种语言"切过去；听到我的语言立刻切回。这样误判一次不会把后面全带偏。
 - **边说边译**（默认开）：识别到半句就先预译一次，屏幕上更早出现译文；最终结果会再覆盖一次。关掉可以省一半 API 调用。
 - **自动朗读**（默认开）：译文用系统 TTS 念出来，语速在设置里调。
 - **防回声**：朗读期间一定停止聆听，否则麦克风会听到扬声器，形成"自己翻译自己"的死循环。
-- 失败兜底：连续几次没听清会自动停下并提示，不会无限空转。
+- 失败兜底：一句话两种语言都听不出可信结果就重来；连续 3 次没听清会自动停下并提示，不会无限空转。
 
 ## 三、原文与译文放在同一个气泡里
 
@@ -110,7 +114,8 @@
 ## 六、已知限制（都是系统层面的，不是 bug）
 
 1. **语音识别依赖系统引擎**：用的是 Android `SpeechRecognizer`，需要手机有识别服务（Google 语音服务或厂商自带），多数引擎需要联网。
-2. **"自动识别语种"是两步凑出来的**：引擎一次只听一种语言，所以靠「听不到就换语言重听」+ 书写系统判断实现。两个拉丁字母语言之间（如英语和法语）字形无法区分，此时按语序回退，可能有偏差；非拉丁语系（中/日/韩/俄/阿/泰/印地）判断可靠。
+2. **"自动识别语种"是凑出来的，不可能 100% 准**：引擎一次只听一种语言，靠「先听我的语言 → 不可信再换对方语言 → 结果过可信度校验 + 语言惯性」实现。中文、日文、韩文、俄文、阿拉伯文这类非拉丁文字判断可靠；**两个拉丁字母语言之间（英语/越南语/法语…）字形无法区分**，判断只能靠长度和置信度这些间接信号。真到"越南语引擎听中文吐拉丁垃圾"这种情况，会按不可信丢弃并重听，代价是那一句可能要多等一次。
+3. 想更稳的话：把顶部源语言从「自动检测」改成**明确的中文**，就只会用中文引擎听，绝不会把你的中文往越南语上认。
 3. **不能录手机内部声音**：会议对方若从扬声器出声，只能靠麦克风拾音；系统不允许普通 app 抓内录。
 4. **必须联网**：大模型 API 本身要联网。想离线可填本地 Ollama（手机跑得动的小模型），注意手机与电脑在同一局域网且地址可达。
 5. **API Key 未加密存储**：放在应用私有 SharedPreferences（其他 app 读不到），但没有额外加密。
@@ -126,7 +131,7 @@ app/src/main/java/com/dsh/simultrans/
 ├── data/      Lang / Provider / AppPrefs / HistoryStore（含导出）
 ├── net/       Endpoint（地址归一化）· SseParser（SSE 解析）· LlmClient（HTTP 客户端）
 ├── translate/ Translator（提示词、结果清洗）· ScriptDetect（书写系统判断）· DirectionPlanner（自动方向）
-├── speech/    RecognizerController（识别封装）· TtsSpeaker（朗读）· RecognitionErrors
+├── speech/    RecognizerController（识别封装）· RecognitionPolicy（语种可信度/语言惯性）· TtsSpeaker · RecognitionErrors
 ├── interp/    Interpreter（单键同传状态机）
 └── ui/        MainActivity · SettingsActivity · HistoryActivity · TurnAdapter
 ```
@@ -152,7 +157,7 @@ app/src/main/java/com/dsh/simultrans/
 ```powershell
 # 需要 JDK 17 + Android SDK（platform 36 + build-tools 35/36），Gradle 用自带 wrapper
 ./gradlew assembleDebug          # 调试包
-./gradlew testDebugUnitTest      # 39 个单元测试
+./gradlew testDebugUnitTest      # 51 个单元测试
 ./gradlew assembleRelease        # 正式包（用 keystore.properties 里的密钥签名）
 ```
 
@@ -167,13 +172,14 @@ app/src/main/java/com/dsh/simultrans/
 | 项目 | 方式 | 结果 |
 |---|---|---|
 | 编译（debug + release） | Gradle / AGP 8.11 | 通过 |
-| 单元测试 39 个 | JUnit4 + coroutines-test | 全通过 |
+| 单元测试 51 个 | JUnit4 + coroutines-test | 全通过 |
 | 语言/方向判断 | DirectionPlannerTest（中↔英、假名、空文本、纯数字、重试） | 通过 |
+| 识别可信度/语言惯性 | RecognitionPolicyTest（12 例：拉丁碎片拒收、置信度、长度门槛、连击切换） | 通过 |
 | 网络层端到端 | 本地假 OpenAI 服务 + 真实 HttpURLConnection | 流式拼接、非流式、401 文案、空响应、Bearer 头 全通过 |
 | 资源与布局 | AAPT2 链接 + ViewBinding 编译期校验（每个 id 必须存在） | 通过 |
 | Lint | `gradle lintDebug` | 0 error，仅 1 条无害提示（`allowBackup` 已弃用属性） |
 | 签名 | apksigner verify | 通过，单签名，CN=SimulTranslate |
-| Manifest | aapt2 dump badging | `com.dsh.simultrans` v1.1(2)，minSdk 26 / targetSdk 36 |
+| Manifest | aapt2 dump badging | `com.dsh.simultrans` v1.2(3)，minSdk 26 / targetSdk 36 |
 
 **没做**：真机/模拟器运行验证（本机既没连手机也没有模拟器镜像）。麦克风、TTS、连续聆听的实际听感需要装到手机上试，有问题告诉我具体现象。
 
@@ -181,18 +187,18 @@ app/src/main/java/com/dsh/simultrans/
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `dist/同声译-1.1.apk` | 4.75 MB | **正式包**，v2 签名，装这个 |
-| `dist/同声译-1.1-debug.apk` | 5.85 MB | 调试包（包名带 `.debug`，可与正式包共存） |
+| `dist/同声译-1.2.apk` | 4.75 MB | **正式包**，v2 签名，装这个 |
+| `dist/同声译-1.2-debug.apk` | 6.9 MB | 调试包（包名带 `.debug`，可与正式包共存） |
 | `app/src/` | — | 全部源码 |
-| `app/src/test/` | — | 39 个单元测试 |
+| `app/src/test/` | — | 51 个单元测试 |
 
 ```
-同声译-1.1.apk  SHA-256
-B0B03F8D2F3172AE97432024376B8A48692F939E6889B0429E24F005F4FAB466
+同声译-1.2.apk  SHA-256
+ABD22A0CB23FFA15F72A5305A083F85CE7CF86C9E6DC3433CC2A53CB37599EDB
 ```
 
 安装（手机开 USB 调试后）：
 
 ```powershell
-adb install -r dist\同声译-1.1.apk
+adb install -r dist\同声译-1.2.apk
 ```

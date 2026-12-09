@@ -24,8 +24,8 @@ class RecognizerController(private val context: Context) {
         /** 边说边出的中间结果 */
         fun onPartial(text: String)
 
-        /** 这一句的最终识别结果 */
-        fun onFinal(text: String)
+        /** 这一句的最终识别结果；[confidence] 为引擎给的置信度，0~1，-1 表示引擎没给 */
+        fun onFinal(text: String, confidence: Float)
 
         fun onEndOfSpeech()
 
@@ -78,9 +78,10 @@ class RecognizerController(private val context: Context) {
                 override fun onResults(results: Bundle?) {
                     listening = false
                     val text = firstResult(results)
+                    val confidence = firstConfidence(results)
                     main.post { release() }
                     if (text.isNotEmpty()) {
-                        listener.onFinal(text)
+                        listener.onFinal(text, confidence)
                     } else {
                         listener.onError(
                             SpeechRecognizer.ERROR_NO_MATCH,
@@ -140,6 +141,14 @@ class RecognizerController(private val context: Context) {
         ?.firstOrNull()
         ?.trim()
         .orEmpty()
+
+    /** 引擎不一定提供置信度；没有时返回 -1（调用方应视为「未知」而不是「很差」）。 */
+    private fun firstConfidence(bundle: Bundle?): Float {
+        val scores = runCatching {
+            bundle?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+        }.getOrNull() ?: return -1f
+        return if (scores.isNotEmpty()) scores[0] else -1f
+    }
 
     private fun intentFor(lang: Lang): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

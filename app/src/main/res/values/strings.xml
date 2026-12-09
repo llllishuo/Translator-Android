@@ -20,7 +20,6 @@
     <string name="btn_start">开始同传</string>
     <string name="btn_stop">停止</string>
 
-    <string name="pair_arrow">%1$s ⇄ %2$s</string>
     <string name="pair_arrow_dir">%1$s → %2$s</string>
     <string name="translating_now">正在识别…</string>
     <string name="live_dot">●</string>
@@ -30,6 +29,8 @@
     <string name="state_translating">翻译中…</string>
     <string name="state_speaking">朗读中…</string>
     <string name="state_idle_hint">点一下开始同传</string>
+    <string name="retry_hint">没听清，换语言重试…</string>
+    <string name="dictation_failed">没听清，请再说一次</string>
 
     <string name="hint_voice_empty">点下方按钮开始\n自动识别语种 · 边说边译 · 自动朗读</string>
     <string name="switch_tts">自动朗读</string>

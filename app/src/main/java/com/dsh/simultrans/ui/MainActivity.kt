@@ -26,6 +26,8 @@ import com.dsh.simultrans.data.HistoryStore
 import com.dsh.simultrans.data.Lang
 import com.dsh.simultrans.databinding.ActivityMainBinding
 import com.dsh.simultrans.interp.Interpreter
+import com.dsh.simultrans.speech.RecognitionErrors
+import com.dsh.simultrans.speech.RecognitionPolicy
 import com.dsh.simultrans.speech.RecognizerController
 import com.dsh.simultrans.speech.TtsSpeaker
 import com.dsh.simultrans.translate.Translator
@@ -51,7 +53,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingMicAction: (() -> Unit)? = null
 
     private var dictating = false
-    private var dictationAttempt = 0
+    private var dictationOrder: List<Lang> = emptyList()
+    private var dictationIndex = 0
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -75,6 +78,10 @@ class MainActivity : AppCompatActivity() {
 
         override fun onListeningLanguage(lang: Lang) {
             binding.listenLang.text = getString(R.string.listening_language, lang.label)
+        }
+
+        override fun onUncertain() {
+            binding.listenLang.text = getString(R.string.retry_hint)
         }
 
         override fun onPartial(text: String) {
@@ -114,7 +121,6 @@ class MainActivity : AppCompatActivity() {
                 )
             )
             liveTurn = null
-            binding.pairLabel.text = getString(R.string.pair_arrow_dir, from.label, to.label)
             reloadTurns()
         }
 
@@ -391,16 +397,22 @@ class MainActivity : AppCompatActivity() {
         }
         ensureMicPermission {
             dictating = true
-            dictationAttempt = 0
+            // 与同传共用同一套策略：自动识别时先听我的语言，不可信再换对方语言
+            dictationOrder = RecognitionPolicy.order(
+                myLang = prefs.sourceLang,
+                otherLang = prefs.targetLang,
+                preferred = prefs.sourceLang,
+                autoDetect = prefs.autoDetectSource,
+            )
+            dictationIndex = 0
             binding.micTextBtn.setIconResource(R.drawable.ic_stop)
             binding.micTextBtn.contentDescription = getString(R.string.btn_stop)
             binding.inputLayout.hint = getString(R.string.state_listening)
-            // 文本页源语言是「自动检测」时，先按上次的源语言听，听不到再换另一种
-            startDictation(prefs.sourceLang)
+            listenDictation(dictationOrder[dictationIndex])
         }
     }
 
-    private fun startDictation(lang: Lang) {
+    private fun listenDictation(lang: Lang) {
         speech.start(lang, object : RecognizerController.Listener {
             override fun onReady() = Unit
 
@@ -411,30 +423,36 @@ class MainActivity : AppCompatActivity() {
                 binding.inputText.setSelection(text.length)
             }
 
-            override fun onFinal(text: String) {
-                if (text.isBlank() && dictationAttempt == 0) {
-                    dictationAttempt = 1
-                    startDictation(otherOfPair(lang))
-                    return
-                }
-                finishDictationUi()
-                if (text.isNotBlank()) {
+            override fun onFinal(text: String, confidence: Float) {
+                if (RecognitionPolicy.isTrustworthy(lang, text, confidence, prefs.sourceLang)) {
+                    finishDictationUi()
                     binding.inputText.setText(text)
                     binding.inputText.setSelection(text.length)
                     translateText()
+                } else {
+                    advanceDictation(lang, null)
                 }
             }
 
             override fun onError(code: Int, message: String) {
-                if (dictationAttempt == 0) {
-                    dictationAttempt = 1
-                    startDictation(otherOfPair(lang))
+                if (!RecognitionErrors.isRecoverable(code)) {
+                    finishDictationUi()
+                    toast(message)
                     return
                 }
-                finishDictationUi()
-                toast(message)
+                advanceDictation(lang, message)
             }
         })
+    }
+
+    private fun advanceDictation(lang: Lang, hint: String?) {
+        dictationIndex++
+        if (dictationIndex < dictationOrder.size) {
+            listenDictation(dictationOrder[dictationIndex])
+            return
+        }
+        finishDictationUi()
+        toast(hint?.takeIf { it.isNotBlank() } ?: getString(R.string.dictation_failed))
     }
 
     private fun finishDictationUi() {
@@ -443,9 +461,6 @@ class MainActivity : AppCompatActivity() {
         binding.micTextBtn.contentDescription = getString(R.string.btn_voice)
         binding.inputLayout.hint = getString(R.string.label_input)
     }
-
-    private fun otherOfPair(lang: Lang): Lang =
-        if (lang == prefs.sourceLang) prefs.targetLang else prefs.sourceLang
 
     // ------------------------------------------------------------- 对话列表
 
@@ -508,7 +523,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun onLanguagesChanged() {
         if (::interpreter.isInitialized && interpreter.isRunning) interpreter.stop()
-        binding.pairLabel.text = getString(R.string.pair_arrow, prefs.sourceLang.label, prefs.targetLang.label)
     }
 
     private fun swapLanguages() {
@@ -529,7 +543,6 @@ class MainActivity : AppCompatActivity() {
         binding.tgtLang.setText(prefs.targetLang.label, false)
         binding.switchTts.isChecked = prefs.ttsEnabled
         binding.switchLive.isChecked = prefs.livePreview
-        binding.pairLabel.text = getString(R.string.pair_arrow, prefs.sourceLang.label, prefs.targetLang.label)
     }
 
     // ------------------------------------------------------------- 杂项

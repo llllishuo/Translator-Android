@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制
+*.apk binary
+*.jar binary
+*.keystore binary
+*.png binary
+*.webp binary

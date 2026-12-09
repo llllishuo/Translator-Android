@@ -1,0 +1,19 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+app/build
+
+# 签名材料：绝不提交
+release.keystore
+keystore.properties
+
+# 只发布正式包，调试包不入库
+dist/*-debug.apk

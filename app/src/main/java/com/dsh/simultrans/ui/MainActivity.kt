@@ -33,6 +33,7 @@ import com.dsh.simultrans.speech.RecognizerController
 import com.dsh.simultrans.speech.TtsSpeaker
 import com.dsh.simultrans.translate.AutoTranslateGate
 import com.dsh.simultrans.translate.Translator
+import com.dsh.simultrans.util.DiagLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -140,11 +141,18 @@ class MainActivity : AppCompatActivity() {
             discardLive()
             toast(message)
         }
+
+        override fun onSessionEnded() {
+            discardLive()
+            binding.listenLang.text = ""
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        DiagLog.init(this)
+        DiagLog.log("UI", "MainActivity onCreate")
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         applyInsets(binding.root)
@@ -349,6 +357,7 @@ class MainActivity : AppCompatActivity() {
         // 唯一按键：开始 / 停止
         binding.micMain.setOnClickListener {
             if (interpreter.isRunning) {
+                DiagLog.log("UI", "点击停止同传")
                 interpreter.stop()
                 return@setOnClickListener
             }
@@ -356,6 +365,7 @@ class MainActivity : AppCompatActivity() {
                 showConfigureDialog()
                 return@setOnClickListener
             }
+            DiagLog.log("UI", "点击开始同传")
             ensureMicPermission { interpreter.toggle(prefs.sourceLang, prefs.targetLang) }
         }
     }
@@ -599,6 +609,7 @@ class MainActivity : AppCompatActivity() {
             action()
             return
         }
+        DiagLog.log("UI", "请求麦克风权限")
         pendingMicAction = action
         micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }

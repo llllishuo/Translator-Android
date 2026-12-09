@@ -6,6 +6,7 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.dsh.simultrans.data.Lang
+import com.dsh.simultrans.util.DiagLog
 import java.util.Locale
 
 /**
@@ -29,6 +30,7 @@ class TtsSpeaker(
         if (tts != null) return
         tts = TextToSpeech(appContext) { status ->
             ready = status == TextToSpeech.SUCCESS
+            DiagLog.log("TTS", "初始化 status=$status")
             if (ready) {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
@@ -52,19 +54,26 @@ class TtsSpeaker(
 
     /** @return 是否已开始朗读（语言缺失或引擎未就绪返回 false） */
     fun speak(text: String, lang: Lang, rate: Float): Boolean {
-        val engine = tts ?: return false
+        val engine = tts ?: run {
+            DiagLog.log("TTS", "speak 失败：引擎为空")
+            return false
+        }
         if (!ready) {
+            DiagLog.log("TTS", "引擎未就绪，排队等待")
             pending = { speak(text, lang, rate) }
             return true
         }
         val locale = runCatching { Locale.forLanguageTag(lang.bcp47) }.getOrDefault(Locale.US)
-        if (engine.isLanguageAvailable(locale) < 0) {
+        val available = engine.isLanguageAvailable(locale)
+        if (available < 0) {
+            DiagLog.log("TTS", "语言不可用 lang=${lang.code} available=$available")
             if (reported.add(lang.code)) onLanguageMissing(lang)
             return false
         }
         engine.language = locale
         engine.setSpeechRate(rate.coerceIn(0.5f, 2.5f))
         val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u${System.currentTimeMillis()}")
+        DiagLog.log("TTS", "speak lang=${lang.code} len=${text.length} result=$result")
         return result == TextToSpeech.SUCCESS
     }
 

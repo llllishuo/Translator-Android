@@ -5,6 +5,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import com.dsh.simultrans.util.DiagLog
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -40,6 +41,7 @@ class LlmClient(private val config: ApiConfig) {
         val url = Endpoint.chatUrl(config.baseUrl)
         val payloadBytes = buildPayload(systemPrompt, userText).toString().toByteArray(Charsets.UTF_8)
         var conn: HttpURLConnection? = null
+        val startedAt = System.currentTimeMillis()
         try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -59,8 +61,15 @@ class LlmClient(private val config: ApiConfig) {
             conn.outputStream.use { it.write(payloadBytes) }
 
             val code = conn.responseCode
+            DiagLog.log(
+                "API",
+                "POST $url model=${config.model} stream=${config.streaming} " +
+                    "status=$code 耗时=${System.currentTimeMillis() - startedAt}ms",
+            )
             if (code !in 200..299) {
-                throw LlmException(describeError(code, readErrorBody(conn)), code)
+                val body = readErrorBody(conn)
+                DiagLog.log("API", "错误响应：${body.take(300)}")
+                throw LlmException(describeError(code, body), code)
             }
 
             if (config.streaming) {

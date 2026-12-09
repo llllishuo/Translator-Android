@@ -81,6 +81,16 @@
     <string name="btn_test">测试连接</string>
     <string name="msg_saved">已保存</string>
     <string name="msg_need_url_model">API 地址和模型名不能为空</string>
+    <string name="settings_log_title">诊断日志</string>
+    <string name="settings_log_desc">记录语音识别、状态切换、接口请求的关键事件与耗时。遇到「卡住/没反应」时，把日志导出或分享出来就能定位是哪一环出的问题。</string>
+    <string name="btn_log_view">查看</string>
+    <string name="btn_log_export">导出</string>
+    <string name="btn_log_share">分享</string>
+    <string name="btn_log_clear">清空日志</string>
+    <string name="title_log_view">最近的日志（尾部 200 行）</string>
+    <string name="msg_log_empty">暂时没有日志</string>
+    <string name="msg_log_exported">日志已导出</string>
+    <string name="msg_log_clear_confirm">清空诊断日志？</string>
     <string name="test_running">正在测试…</string>
     <string name="test_ok">连接正常（%1$d 毫秒）\n返回：%2$s</string>
     <string name="test_failed">连接失败：%1$s</string>

@@ -1,10 +1,12 @@
 package com.dsh.simultrans.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -15,6 +17,8 @@ import com.dsh.simultrans.data.Provider
 import com.dsh.simultrans.databinding.ActivitySettingsBinding
 import com.dsh.simultrans.net.ApiConfig
 import com.dsh.simultrans.net.LlmClient
+import com.dsh.simultrans.util.DiagLog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -25,9 +29,23 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var prefs: AppPrefs
     private var provider: Provider = Provider.DEEPSEEK
 
+    private val logExportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(DiagLog.snapshot().toByteArray(Charsets.UTF_8))
+                }
+                toast(getString(R.string.msg_log_exported))
+            } catch (e: Exception) {
+                toast(getString(R.string.msg_export_failed, e.message ?: ""))
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        DiagLog.init(this)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         applyInsets(binding.root)
@@ -102,6 +120,72 @@ class SettingsActivity : AppCompatActivity() {
     private fun setupButtons() {
         binding.saveBtn.setOnClickListener { save() }
         binding.testBtn.setOnClickListener { testConnection() }
+        binding.logViewBtn.setOnClickListener { showLog() }
+        binding.logExportBtn.setOnClickListener { exportLog() }
+        binding.logShareBtn.setOnClickListener { shareLog() }
+        binding.logClearBtn.setOnClickListener { confirmClearLog() }
+    }
+
+    // ---------------------------------------------------------------- 诊断日志
+
+    private fun recentLogLines(count: Int = 200): String {
+        val all = DiagLog.snapshot().lines()
+        return if (all.size <= count) all.joinToString("\n") else all.takeLast(count).joinToString("\n")
+    }
+
+    private fun showLog() {
+        val content = recentLogLines()
+        if (content.isBlank()) {
+            toast(getString(R.string.msg_log_empty))
+            return
+        }
+        val view = android.widget.TextView(this)
+        view.setText(content)
+        view.setTextIsSelectable(true)
+        view.textSize = 11f
+        view.setPadding(48, 32, 48, 32)
+        view.typeface = android.graphics.Typeface.MONOSPACE
+        val scroll = android.widget.ScrollView(this).apply { addView(view) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.title_log_view)
+            .setView(scroll)
+            .setPositiveButton(R.string.confirm, null)
+            .show()
+    }
+
+    private fun exportLog() {
+        if (DiagLog.snapshot().isBlank()) {
+            toast(getString(R.string.msg_log_empty))
+            return
+        }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+            .format(java.util.Date())
+        logExportLauncher.launch("同声译日志-$stamp.txt")
+    }
+
+    private fun shareLog() {
+        val text = DiagLog.snapshot()
+        if (text.isBlank()) {
+            toast(getString(R.string.msg_log_empty))
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.settings_log_title))
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(send, getString(R.string.btn_log_share)))
+    }
+
+    private fun confirmClearLog() {
+        MaterialAlertDialogBuilder(this)
+            .setMessage(R.string.msg_log_clear_confirm)
+            .setPositiveButton(R.string.confirm) { _, _ ->
+                DiagLog.clear()
+                toast(getString(R.string.msg_log_empty))
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun currentConfig(): ApiConfig? {

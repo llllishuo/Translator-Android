@@ -9,6 +9,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.dsh.simultrans.data.Lang
+import com.dsh.simultrans.util.DiagLog
 
 /**
  * 系统 SpeechRecognizer 的薄封装：把回调统一成「就绪 / 部分结果 / 最终结果 / 出错」，
@@ -35,6 +36,7 @@ class RecognizerController(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var partialCount = 0
 
     val isListening: Boolean get() = listening
 
@@ -45,6 +47,7 @@ class RecognizerController(private val context: Context) {
     fun start(lang: Lang, listener: Listener) {
         main.post {
             if (!isAvailable()) {
+                DiagLog.log("ASR", "无可用识别服务")
                 listener.onError(
                     SpeechRecognizer.ERROR_CLIENT,
                     "本机没有可用的语音识别服务，请在系统里启用语音输入（如 Google 语音服务 / 各家语音助手）"
@@ -52,25 +55,31 @@ class RecognizerController(private val context: Context) {
                 return@post
             }
             release()
+            partialCount = 0
             val r = SpeechRecognizer.createSpeechRecognizer(context)
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     listening = true
+                    DiagLog.log("ASR", "onReady lang=${lang.code}")
                     listener.onReady()
                 }
 
-                override fun onBeginningOfSpeech() {}
+                override fun onBeginningOfSpeech() {
+                    DiagLog.log("ASR", "onBeginningOfSpeech")
+                }
 
                 override fun onRmsChanged(rmsdB: Float) {}
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
+                    DiagLog.log("ASR", "onEndOfSpeech")
                     listener.onEndOfSpeech()
                 }
 
                 override fun onError(error: Int) {
                     listening = false
+                    DiagLog.log("ASR", "onError code=$error partials=$partialCount")
                     main.post { release() }
                     listener.onError(error, RecognitionErrors.message(error))
                 }
@@ -79,6 +88,10 @@ class RecognizerController(private val context: Context) {
                     listening = false
                     val text = firstResult(results)
                     val confidence = firstConfidence(results)
+                    DiagLog.log(
+                        "ASR",
+                        "onResults len=${text.length} conf=$confidence partials=$partialCount",
+                    )
                     main.post { release() }
                     if (text.isNotEmpty()) {
                         listener.onFinal(text, confidence)
@@ -92,25 +105,35 @@ class RecognizerController(private val context: Context) {
 
                 override fun onPartialResults(partialResults: Bundle?) {
                     val text = firstResult(partialResults)
-                    if (text.isNotEmpty()) listener.onPartial(text)
+                    if (text.isEmpty()) return
+                    partialCount++
+                    if (partialCount == 1 || partialCount % 10 == 0) {
+                        DiagLog.log("ASR", "onPartial #$partialCount len=${text.length}")
+                    }
+                    listener.onPartial(text)
                 }
 
-                override fun onEvent(eventType: Int, params: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {
+                    DiagLog.log("ASR", "onEvent type=$eventType")
+                }
             })
             recognizer = r
             listening = true
+            DiagLog.log("ASR", "startListening lang=${lang.code}")
             runCatching { r.startListening(intentFor(lang)) }
                 .onFailure {
                     listening = false
+                    DiagLog.log("ASR", "startListening 抛异常：${it.javaClass.simpleName} ${it.message}")
                     listener.onError(SpeechRecognizer.ERROR_CLIENT, "无法启动语音识别：${it.message}")
                 }
         }
     }
 
-    /** 让引擎把当前这句话收尾（按住说话松手时用）。 */
+    /** 让引擎把当前这句话收尾（按住说话松手、或超时兜底时用）。 */
     fun stop() {
         main.post {
             listening = false
+            DiagLog.log("ASR", "stopListening")
             runCatching { recognizer?.stopListening() }
         }
     }
@@ -119,6 +142,7 @@ class RecognizerController(private val context: Context) {
     fun cancel() {
         main.post {
             listening = false
+            DiagLog.log("ASR", "cancel")
             runCatching { recognizer?.cancel() }
             release()
         }
@@ -158,8 +182,8 @@ class RecognizerController(private val context: Context) {
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         // 缩短引擎判断「说完了」的静音时长，同传切句更利落（部分引擎会忽略这些隐藏参数）
-        putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 800L)
-        putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 600L)
+        putExtra("android.speech.extra.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 900L)
+        putExtra("android.speech.extra.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 700L)
         putExtra("android.speech.extra.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 400L)
     }
 }

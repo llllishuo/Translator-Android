@@ -15,8 +15,10 @@ import com.dsh.simultrans.R
 import com.dsh.simultrans.data.AppPrefs
 import com.dsh.simultrans.data.Provider
 import com.dsh.simultrans.databinding.ActivitySettingsBinding
+import com.dsh.simultrans.databinding.ItemVoiceBinding
 import com.dsh.simultrans.net.ApiConfig
 import com.dsh.simultrans.net.LlmClient
+import com.dsh.simultrans.speech.TtsSpeaker
 import com.dsh.simultrans.util.DiagLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
@@ -27,6 +29,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySettingsBinding
     private lateinit var prefs: AppPrefs
+    private lateinit var voiceTts: TtsSpeaker
     private var provider: Provider = Provider.DEEPSEEK
 
     private val logExportLauncher =
@@ -52,10 +55,16 @@ class SettingsActivity : AppCompatActivity() {
 
         prefs = AppPrefs(this)
         setupToolbar()
+        setupVoices()
         setupProviderPicker()
         loadValues()
         setupSliders()
         setupButtons()
+    }
+
+    override fun onDestroy() {
+        if (::voiceTts.isInitialized) voiceTts.shutdown()
+        super.onDestroy()
     }
 
     private fun applyInsets(root: View) {
@@ -124,6 +133,78 @@ class SettingsActivity : AppCompatActivity() {
         binding.logExportBtn.setOnClickListener { exportLog() }
         binding.logShareBtn.setOnClickListener { shareLog() }
         binding.logClearBtn.setOnClickListener { confirmClearLog() }
+
+        binding.voiceInstallBtn.setOnClickListener { openTtsInstaller() }
+        binding.voiceSettingsBtn.setOnClickListener { openTtsSettings() }
+        binding.voiceRefreshBtn.setOnClickListener {
+            voiceTts.refreshVoices()
+            renderVoiceList()
+        }
+    }
+
+    // ---------------------------------------------------------------- 语音包
+
+    private fun setupVoices() {
+        voiceTts = TtsSpeaker(
+            context = this,
+            onSpeakingChanged = {},
+            onLanguageMissing = { lang -> toast(getString(R.string.msg_tts_missing, lang.label)) },
+            onReady = { renderVoiceList() },
+        )
+        voiceTts.init()
+        renderVoiceList()
+    }
+
+    private fun renderVoiceList() {
+        if (!::binding.isInitialized) return
+        val container = binding.voiceList
+        container.removeAllViews()
+        if (!voiceTts.isReady) {
+            // 引擎就绪与否都会回调到这里；不就绪说明本机没有可用的语音合成引擎
+            binding.voiceSummary.setText(R.string.voice_no_tts_engine)
+            return
+        }
+        val statuses = voiceTts.statuses()
+        val installed = statuses.count { it.installed }
+        binding.voiceSummary.text = getString(R.string.voice_summary, installed, statuses.size)
+
+        statuses.forEach { status ->
+            val row = ItemVoiceBinding.inflate(layoutInflater, container, false)
+            row.voiceName.text = status.lang.label
+            val voice = status.voice
+            row.voiceState.text = when {
+                voice == null -> getString(R.string.voice_missing)
+                voice.needsNetwork -> getString(R.string.voice_online, voice.tag)
+                else -> getString(R.string.voice_offline, voice.tag)
+            }
+            row.voiceTry.setOnClickListener {
+                // 试听前刷新一次：刚装完语音包不用重进设置页
+                voiceTts.refreshVoices()
+                val started = voiceTts.speak(status.lang.sample, status.lang, prefs.ttsRate)
+                if (!started) toast(getString(R.string.msg_tts_missing, status.lang.label))
+            }
+            container.addView(row.root)
+        }
+        DiagLog.log("UI", "语音包状态：$installed/${statuses.size} 已安装")
+    }
+
+    private fun openTtsInstaller() {
+        val install = Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+        val opened = runCatching { startActivity(install); true }.getOrDefault(false)
+        if (!opened) openTtsSettings()
+    }
+
+    private fun openTtsSettings() {
+        // 没有公开常量，用系统设置的 action 字符串；不同 ROM 上再逐级回退
+        val candidates = listOf(
+            Intent("com.android.settings.TTS_SETTINGS"),
+            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            if (runCatching { startActivity(intent); true }.getOrDefault(false)) return
+        }
+        toast(getString(R.string.voice_no_engine))
     }
 
     // ---------------------------------------------------------------- 诊断日志

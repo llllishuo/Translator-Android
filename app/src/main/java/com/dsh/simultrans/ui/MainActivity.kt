@@ -195,6 +195,14 @@ class MainActivity : AppCompatActivity() {
         syncFromPrefs()
         reloadTurns()
         renderState(Interpreter.State.IDLE)
+
+        // 调试/自动化钩子：am start --es prefill "文本" 可直接预填输入框并触发翻译
+        intent?.getStringExtra(EXTRA_PREFILL)?.takeIf { it.isNotBlank() }?.let { prefill ->
+            DiagLog.log("UI", "预填输入 len=${prefill.length}")
+            binding.inputText.setText(prefill)
+            binding.inputText.setSelection(prefill.length)
+            scheduleAutoTranslate()
+        }
     }
 
     override fun onResume() {
@@ -363,6 +371,11 @@ class MainActivity : AppCompatActivity() {
             }
             if (!prefs.isConfigured()) {
                 showConfigureDialog()
+                return@setOnClickListener
+            }
+            if (!speech.isAvailable()) {
+                DiagLog.log("UI", "本机没有识别服务，拒绝开始")
+                toast(getString(R.string.msg_no_asr))
                 return@setOnClickListener
             }
             DiagLog.log("UI", "点击开始同传")
@@ -653,5 +666,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val AUTO_TRANSLATE_DELAY_MS = 700L
+
+        /** 调试钩子：`adb shell am start ... --es prefill "文本"` */
+        const val EXTRA_PREFILL = "prefill"
     }
 }

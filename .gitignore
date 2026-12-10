@@ -17,3 +17,9 @@ keystore.properties
 
 # 只发布正式包，调试包不入库
 dist/*-debug.apk
+
+# 测试用临时产物
+dist/shots
+dist/mock_openai.py
+dist/mock_requests.log
+dist/sp_settings*.xml

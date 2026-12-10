@@ -79,6 +79,7 @@ class Interpreter(
 
     private var turnOrder: List<Lang> = emptyList()
     private var turnIndex = 0
+    private var listenStage = ListenTimeout.Stage.WAITING_FIRST
 
     private var translateJob: Job? = null
     private var previewJob: Job? = null
@@ -108,6 +109,13 @@ class Interpreter(
             "start session=$session 语言对=${a.code}/${b.code} 优先听=${preferred.code} " +
                 "可用=${speech.isAvailable()} 朗读=${prefs.ttsEnabled} 预译=${prefs.livePreview}",
         )
+        // 本机根本没有识别服务：直接说清楚，别走"换语言重试"那套
+        if (!speech.isAvailable()) {
+            DiagLog.log("IM", "没有可用的语音识别服务，直接停止")
+            effects.onError("本机没有可用的语音识别服务")
+            halt("asr-unavailable")
+            return
+        }
         setState(State.LISTENING)
         beginTurn(session)
     }
@@ -167,17 +175,13 @@ class Interpreter(
         setState(State.LISTENING)
         effects.onListeningLanguage(lang)
         DiagLog.log("IM", "listen lang=${lang.code} attempt=$turnIndex/${turnOrder.size}")
-        // 第一重超时：引擎完全不回调（例如服务被杀、权限异常）
-        armTurnTimer(token, FIRST_CALLBACK_TIMEOUT_MS, "引擎 ${FIRST_CALLBACK_TIMEOUT_MS}ms 没有任何回调") {
-            speech.cancel()
-            advance(token, "识别引擎没有响应")
-        }
+        listenStage = ListenTimeout.Stage.WAITING_FIRST
+        armForStage(token)
         speech.start(lang, object : RecognizerController.Listener {
             override fun onReady() {
                 if (token != session) return
-                armTurnTimer(token, IDLE_TIMEOUT_MS, "有声音但 ${IDLE_TIMEOUT_MS}ms 没有新输入") {
-                    requestFinalize(token)
-                }
+                listenStage = ListenTimeout.afterCallback(listenStage)
+                armForStage(token)
             }
 
             override fun onEndOfSpeech() = Unit
@@ -186,9 +190,8 @@ class Interpreter(
                 if (token != session) return
                 effects.onPartial(text)
                 previewIfUseful(text, lang, token)
-                armTurnTimer(token, IDLE_TIMEOUT_MS, "中间结果后 ${IDLE_TIMEOUT_MS}ms 没有最终结果") {
-                    requestFinalize(token)
-                }
+                listenStage = ListenTimeout.afterCallback(listenStage)
+                armForStage(token)
             }
 
             override fun onFinal(text: String, confidence: Float) {
@@ -205,14 +208,32 @@ class Interpreter(
         })
     }
 
+    /** 按当前阶段挂超时；超时动作由 [ListenTimeout.onTimeout] 决定。 */
+    private fun armForStage(token: Int) {
+        val stage = listenStage
+        val timeout = ListenTimeout.timeoutFor(stage)
+        val label = when (stage) {
+            ListenTimeout.Stage.WAITING_FIRST -> "引擎 ${timeout}ms 没有任何回调"
+            ListenTimeout.Stage.LISTENING -> "有声音但 ${timeout}ms 没有新输入"
+            ListenTimeout.Stage.FINALIZING -> "收尾后 ${timeout}ms 仍无结果"
+        }
+        armTurnTimer(token, timeout, label) {
+            when (ListenTimeout.onTimeout(stage)) {
+                ListenTimeout.Action.ASK_FINALIZE -> requestFinalize(token)
+                ListenTimeout.Action.CANCEL_AND_RETRY -> {
+                    speech.cancel()
+                    advance(token, if (stage == ListenTimeout.Stage.FINALIZING) "识别没有给出结果" else "识别引擎没有响应")
+                }
+            }
+        }
+    }
+
     /** 第二重超时命中：先礼貌地让引擎收尾，再等一个短宽限期。 */
     private fun requestFinalize(token: Int) {
         DiagLog.log("IM", "请求引擎收尾")
         speech.stop()
-        armTurnTimer(token, FINALIZE_GRACE_MS, "收尾后 ${FINALIZE_GRACE_MS}ms 仍无结果") {
-            speech.cancel()
-            advance(token, "识别没有给出结果")
-        }
+        listenStage = ListenTimeout.Stage.FINALIZING
+        armForStage(token)
     }
 
     private fun handleResult(token: Int, lang: Lang, text: String, confidence: Float) {
@@ -401,14 +422,5 @@ class Interpreter(
         const val RESTART_DELAY_MS = 280L
         const val WATCHDOG_MS = 30_000L
         const val MAX_INVALID_TURNS = 3
-
-        /** 引擎一次回调都没有：认为引擎挂了 */
-        const val FIRST_CALLBACK_TIMEOUT_MS = 5_000L
-
-        /** 已经听到声音，但这么久没有新输入：要求引擎收尾 */
-        const val IDLE_TIMEOUT_MS = 9_000L
-
-        /** 收尾宽限期：再不回结果就当这句失败 */
-        const val FINALIZE_GRACE_MS = 1_800L
     }
 }

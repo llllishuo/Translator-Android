@@ -8,7 +8,7 @@
 
 ## 一、三步就能用
 
-1. **装 APK**：下载 [dist/同声译-1.5.apk](dist/同声译-1.5.apk)，传到手机（微信/数据线/网盘都行），点开安装，允许"安装未知来源应用"。
+1. **装 APK**：下载 [dist/同声译-1.6.apk](dist/同声译-1.6.apk)，传到手机（微信/数据线/网盘都行），点开安装，允许"安装未知来源应用"。
 2. **填 API**：打开 app → 右上角 ⚙️ → 「接口提供方」选 **DeepSeek**（地址和模型自动填好）→ 粘贴 API Key → 「测试连接」→ 保存。
 3. **开始用**（顶部两个下拉就是一对要互译的语言，**不用管左右顺序**）：
    - **翻译**页：直接打字，**停顿一下就自动翻译**（不用点按钮）；也可以点麦克风说话，或点「翻译」立即翻。
@@ -49,6 +49,7 @@
 - **自动朗读**（默认开）：译文用系统 TTS 念出来，语速在设置里调。
 - **防回声**：朗读期间一定停止聆听，否则麦克风会听到扬声器，形成"自己翻译自己"的死循环。
 - **不会卡死在「正在识别」**（v1.5 加）：聆听阶段有三重超时护栏——引擎 5 秒一次回调都没有、听到了声音但 9 秒没有新输入、收尾后再等 1.8 秒仍无结果，任一种都会自动打断并重试，不会无限等待。
+- **设备缺能力时立刻说清楚，不空转**（v1.6 加）：本机没有语音识别服务 → 点按钮直接提示，不做"换语言重试"；本机没有语音合成引擎 → 跳过朗读继续下一句，不会白等 30 秒看门狗。
 - 失败兜底：一句话两种语言都听不出可信结果就重来；连续 3 次没听清会自动停下并提示。
 
 ## 三、原文与译文放在同一个气泡里
@@ -114,6 +115,22 @@
 - 深色模式跟随系统
 - API Key 只存本机应用私有目录，`allowBackup=false`，不进云备份
 - **诊断日志**：设置页底部 → 查看 / 导出（txt）/ 分享 / 清空
+- **语音包面板**（v1.6）：列出 14 个语种各自的音色状态（离线 / 在线 / 未安装）、逐条试听，缺的去系统引擎装
+
+## 六、语音包（朗读）怎么弄好
+
+设置页底部「语音包」会把本机 TTS 引擎里的音色逐语种列出来：
+
+| 状态 | 含义 |
+|---|---|
+| `离线音色 vi-VN` | 已装好，断网也能读 |
+| `在线音色 vi-VN（需联网）` | 引擎支持但要走网络合成 |
+| `未安装 · 需要在系统语音引擎里下载` | 该语种没装语音包 |
+
+- 点「试听」用该语言念一句话（每种语言都内置了一句自己的试听文本）。
+- 「安装语音数据」/「系统语音设置」会跳到引擎的下载入口（各家 ROM 位置不同，DeepL 那种在线朗读不属于系统 TTS，app 无法内置语音包）。
+- 朗读时会**自动挑最合适的音色**：语言完全一致 > 离线优先 > 音质更高；`zh`/`zho`/`chi`、`vi`/`vie` 这类不同写法都认。
+- 本机完全没有 TTS 引擎时，面板会直接说明，并提示先装一个（如「Google 文字转语音」）。
 
 ## 六、遇到问题：先看诊断日志
 
@@ -139,6 +156,7 @@
 3. **不能录手机内部声音**：会议对方若从扬声器出声，只能靠麦克风拾音；系统不允许普通 app 抓内录。
 4. **必须联网**：大模型 API 本身要联网。想离线可填本地 Ollama（手机跑得动的小模型），注意手机与电脑在同一局域网且地址可达。
 5. **API Key 未加密存储**：放在应用私有 SharedPreferences（其他 app 读不到），但没有额外加密。
+6. **语音包由系统 TTS 引擎提供**，app 不能内置（一套离线音色动辄几十上百 MB）。个别精简 ROM / 模拟器镜像根本没有任何 TTS 引擎，这时朗读会直接跳过并提示安装。
 
 ## 七、技术说明
 
@@ -151,10 +169,10 @@ app/src/main/java/com/dsh/simultrans/
 ├── data/      Lang / Provider / AppPrefs / HistoryStore（含导出）
 ├── net/       Endpoint（地址归一化）· SseParser（SSE 解析）· LlmClient（HTTP 客户端）
 ├── translate/ Translator（提示词、结果清洗）· ScriptDetect（书写系统判断）· DirectionPlanner（自动方向）· AutoTranslateGate（边打边译触发条件）
-├── speech/    RecognizerController（识别封装）· RecognitionPolicy（语种可信度/语言惯性）· TtsSpeaker · RecognitionErrors
-├── interp/    Interpreter（单键同传状态机 + 聆听三重超时）
+├── speech/    RecognizerController（识别封装）· RecognitionPolicy（语种可信度/语言惯性）· VoiceSelector（跨写法音色挑选）· TtsSpeaker · RecognitionErrors
+├── interp/    Interpreter（单键同传状态机）· ListenTimeout（聆听三重超时策略）
 ├── util/      DiagLog（诊断日志：内存环形缓冲 + 私有目录文件）
-└── ui/        MainActivity · SettingsActivity（含日志面板）· HistoryActivity · TurnAdapter
+└── ui/        MainActivity · SettingsActivity（日志 + 语音包面板）· HistoryActivity · TurnAdapter
 ```
 
 同传状态机（`interp/Interpreter.kt`）：
@@ -178,7 +196,7 @@ app/src/main/java/com/dsh/simultrans/
 ```powershell
 # 需要 JDK 17 + Android SDK（platform 36 + build-tools 35/36），Gradle 用自带 wrapper
 ./gradlew assembleDebug          # 调试包
-./gradlew testDebugUnitTest      # 60 个单元测试
+./gradlew testDebugUnitTest      # 73 个单元测试
 ./gradlew assembleRelease        # 正式包（用 keystore.properties 里的密钥签名）
 ```
 
@@ -193,35 +211,46 @@ app/src/main/java/com/dsh/simultrans/
 | 项目 | 方式 | 结果 |
 |---|---|---|
 | 编译（debug + release） | Gradle / AGP 8.11 | 通过 |
-| 单元测试 60 个 | JUnit4 + coroutines-test | 全通过 |
+| 单元测试 73 个 | JUnit4 + coroutines-test | 全通过 |
 | 语言/方向判断 | DirectionPlannerTest（11 例：中↔英、假名、空文本、纯数字、第三门语言、左右反序、重试） | 通过 |
 | 识别可信度/语言惯性 | RecognitionPolicyTest（12 例：拉丁碎片拒收、置信度、长度门槛、连击切换） | 通过 |
-| 诊断日志 | DiagLogTest（3 例：写入可取回、可清空、环形缓冲上限） | 通过 |
+| 聆听三重超时 | ListenTimeoutTest（5 例：三阶段时长、超时动作、回调后阶段推进） | 通过 |
+| 音色挑选 | VoiceSelectorTest（8 例：zh/zho/chi、vi/vie 写法，离线优先、音质、未匹配） | 通过 |
 | 边打边译触发条件 | AutoTranslateGateTest（6 例：开关、最短长度、去重、在途不叠加） | 通过 |
+| 诊断日志 | DiagLogTest（3 例：写入可取回、可清空、环形缓冲上限） | 通过 |
 | 网络层端到端 | 本地假 OpenAI 服务 + 真实 HttpURLConnection | 流式拼接、非流式、401 文案、空响应、Bearer 头 全通过 |
-| 资源与布局 | AAPT2 链接 + ViewBinding 编译期校验（每个 id 必须存在） | 通过 |
+| **真机运行（逍遥模拟器 Android 9 x86_64）** | adb 安装 + uiautomator 控件树 + 应用内日志 | 见下方实测项 |
+| 资源与布局 | AAPT2 链接 + ViewBinding 编译期校验 | 通过 |
 | Lint | `gradle lintDebug` | 0 error，仅 1 条无害提示（`allowBackup` 已弃用属性） |
-| 签名 | apksigner verify | 通过，单签名，CN=SimulTranslate |
-| Manifest | aapt2 dump badging | `com.dsh.simultrans` v1.2(3)，minSdk 26 / targetSdk 36 |
+| 签名 / Manifest | apksigner + aapt2 dump badging | 签名通过；v1.6(7)，minSdk 26 / targetSdk 36 |
 
-**没做**：真机/模拟器运行验证（本机既没连手机也没有模拟器镜像）。麦克风、TTS、连续聆听的实际听感需要装到手机上试，有问题告诉我具体现象。
+真机（模拟器）实测项：
+
+- 正式包与调试包都能装、能启动，**无崩溃**；
+- 预置假 OpenAI 服务（`adb reverse` + 本机 mock），预填中文「早上好」：**不点任何按钮自动翻译**，界面显示 `中文 → 越南语` + `Được.`；假服务收到的正是 `Bearer 密钥`、`mock-model`、`stream=true`、提示词「把中文翻译成越南语」；
+- 把语言对反转成「越南语 / 中文」再输入中文：方向自动判成 `中文 → 越南语`（**之前报的 bug 已在真机复现并确认修好**）；
+- 该镜像没有语音识别服务：点同传按钮立刻提示并停住，日志为 `[IM] 没有可用的语音识别服务，直接停止`，不再空转三轮；
+- 该镜像没有 TTS 引擎：语音包面板显示「系统没有可用的语音合成引擎…」，朗读被跳过，不会白等 30 秒看门狗；
+- 诊断日志确实落盘到 `files/logs/diag-日期.log`，内容与上述行为逐一对应。
+
+未覆盖：该镜像既无识别引擎也无 TTS 引擎，所以「引擎只吐中间结果、不给最终结果」那条超时路径无法真机复现（策略已由 ListenTimeoutTest 覆盖）；模拟器 `adb screencap` 返回白图（宿主 GPU 渲染问题，系统页面同样白），故界面用控件树验证而非像素截图。
 
 ## 十、交付物
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `dist/同声译-1.5.apk` | 4.76 MB | **正式包**，v2 签名，装这个 |
-| `dist/同声译-1.5-debug.apk` | 5.87 MB | 调试包（包名带 `.debug`，可与正式包共存） |
+| `dist/同声译-1.6.apk` | 4.78 MB | **正式包**，v2 签名，装这个 |
+| `dist/同声译-1.6-debug.apk` | 6.96 MB | 调试包（包名带 `.debug`，可与正式包共存） |
 | `app/src/` | — | 全部源码 |
-| `app/src/test/` | — | 60 个单元测试 |
+| `app/src/test/` | — | 73 个单元测试 |
 
 ```
-同声译-1.5.apk  SHA-256
-75B604D341D8123C9F81EC241794449BCFD22D0A0BF6FFBECFC08F1E174100C8
+同声译-1.6.apk  SHA-256
+E1863CD8E16AED899B6ED1C19F3E8D2972BD67AA47B97A346C75624E24495179
 ```
 
 安装（手机开 USB 调试后）：
 
 ```powershell
-adb install -r dist\同声译-1.5.apk
+adb install -r dist\同声译-1.6.apk
 ```
